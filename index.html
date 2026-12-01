@@ -1,1064 +1,254 @@
-<!doctype html>
-<html lang="pt-BR">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Mapa de Produção</title>
-
-  <script src="https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js"></script>
-
-  <style>
-    * { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-
-    body {
-      margin: 0;
-      border-top: 6px solid #a91120;
-      background: #fff;
-      color: #241f20;
-      font: 15px/1.45 system-ui, sans-serif;
-    }
-
-    main { max-width: 1500px; margin: auto; padding: 24px; }
-    h1, h2 { margin: 0; }
-    h2 { color: #a91120; font-size: 20px; }
-    section { margin-top: 28px; }
-
-    .painel {
-      padding: 14px;
-      margin: 12px 0;
-      border: 1px solid #ddd;
-      border-radius: 5px;
-    }
-
-    .campos, .acoes, .cabecalho {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: end;
-      gap: 10px;
-      margin: 10px 0;
-    }
-
-    .campos label { flex: 1 1 105px; min-width: 0; }
-    .campos .descricao { flex-basis: 245px; }
-    .campos input, .campos select { width: 100%; }
-    .cabecalho h2 { margin-right: auto; }
-    label { display: grid; gap: 4px; font-size: 13px; }
-
-    input, select, button, .botao {
-      border: 1px solid #a99ca0;
-      border-radius: 4px;
-      background: white;
-      color: inherit;
-      font: inherit;
-      padding: 6px 8px;
-    }
-
-    button, .botao { cursor: pointer; }
-    button:disabled { opacity: .5; cursor: default; }
-    .primario { background: #a91120; border-color: #a91120; color: white; }
-    .botao { display: inline-block; text-decoration: none; }
-    .arquivo { position: relative; }
-
-    .arquivo input {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0;
-      cursor: pointer;
-    }
-
-    :focus-visible, .arquivo:focus-within {
-      outline: 2px solid #a91120;
-      outline-offset: 2px;
-    }
-
-    .tabela { overflow: auto; border: 1px solid #ddd; }
-    table { border-collapse: collapse; min-width: 1050px; width: 100%; font-size: 13px; }
-    th, td { text-align: left; padding: 7px; border-bottom: 1px solid #eee; }
-    th { background: #a91120; color: white; white-space: nowrap; }
-    .numero { width: 8ch; text-align: right; }
-    .inicio { width: 19ch; }
-    .fim, .botoes-linha { white-space: nowrap; }
-    .fim { color: #a91120; font-weight: 650; }
-    .botoes-linha button + button { margin-left: 5px; }
-    .virtual[aria-pressed="true"] { background: #ffd5e8; border-color: #a91120; }
-    .filtro { margin-left: 5px; padding: 0 5px; color: #a91120; }
-    small { display: block; color: #62585a; }
-    dialog { width: min(330px, 92vw); border: 1px solid #ddd; border-radius: 5px; }
-    dialog::backdrop { background: #0005; }
-    #opcoes { max-height: 220px; overflow: auto; margin: 8px 0; }
-    .opcao { display: flex; align-items: start; gap: 8px; margin: 4px 0; }
-  </style>
-</head>
-
-<body>
-<main>
-  <h1>Mapa de Produção</h1>
-  <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
-  <p>Pausas de 10:00 a 10:40 e de 17:00 a 17:40. Setup de 30 minutos por OP e acréscimo de 15% no tempo de produção.</p>
-
-  <form id="cadastro" class="painel">
-    <h2>Adicionar produto</h2>
-
-    <div class="campos">
-      <label>Máquina <select name="maquina" id="maquinas"></select></label>
-      <label>OP <input name="op" inputmode="numeric" placeholder="Ex.: 56958"></label>
-      <label>Código <input name="codigo" required></label>
-      <label class="descricao">Descrição <input name="descricao" required></label>
-      <label>Quantidade <input name="qtd" type="number" min="0" max="10000000" step="any" required></label>
-      <label>Peças/h <input name="taxa" type="number" min="0.01" step="any" required></label>
-      <label>Status <input name="status"></label>
-    </div>
-
-    <div class="acoes">
-      <button class="primario" type="submit">Adicionar produto</button>
-
-      <label class="botao primario arquivo" id="area-importar">Importar Excel
-        <input id="arquivo" type="file" accept=".xlsx">
-      </label>
-
-      <button class="primario" id="exportar" type="button">Exportar Excel</button>
-      <span id="mensagem" role="status"></span>
-    </div>
-  </form>
-
-  <div id="importacao" class="painel" hidden>
-    <strong id="contagem"></strong>
-    <p>Confirme para substituir as filas pelos produtos da planilha.</p>
-    <button class="primario" id="confirmar" type="button">Confirmar importação</button>
-    <button id="cancelar" type="button">Cancelar</button>
-  </div>
-
-  <div id="download" class="painel" hidden>
-    <a class="botao primario" id="baixar" download="MAPA DE PRODUÇÃO.xlsx">Baixar planilha .xlsx</a>
-  </div>
-
-  <div id="mapa"></div>
-
-  <dialog id="filtro">
-    <strong id="titulo-filtro"></strong>
-    <p>
-      <input id="busca" type="search" placeholder="Buscar valores" aria-label="Buscar valores">
-    </p>
-    <label class="opcao"><input id="todos" type="checkbox"> Selecionar todos</label>
-    <div id="opcoes"></div>
-
-    <div class="acoes">
-      <button class="primario" id="aplicar-filtro" type="button">Aplicar</button>
-      <button id="limpar-filtro" type="button">Limpar filtro</button>
-      <button id="cancelar-filtro" type="button">Cancelar</button>
-    </div>
-  </dialog>
-</main>
-
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-"use strict";
+(() => {
+  "use strict";
 
-const $ = seletor => document.querySelector(seletor);
-const maquinas = Array.from({length: 5}, (_, i) => "INJETORA " + (i + 1));
-const colunas = ["Máquina", "OP", "Código", "Descrição", "Qtd.", "Peças/h", "Status", "Início", "Fim"];
-const filtros = maquinas.map(() => new Map());
-const chave = "mapa-producao-html-v2";
-const DIA = 86400;
+  const painel = document.createElement("section");
+  painel.className = "painel";
+  painel.innerHTML = `
+    <h2>Programação na nuvem</h2>
+    <form id="login-nuvem" class="acoes">
+      <label>E-mail
+        <input type="email" name="email" autocomplete="username" required>
+      </label>
+      <label>Senha
+        <input type="password" name="senha" autocomplete="current-password" required>
+      </label>
+      <button type="submit" class="primario">Entrar</button>
+    </form>
+    <div class="acoes" id="acoes-nuvem" hidden>
+      <button type="button" class="primario" id="salvar-nuvem">Salvar na nuvem</button>
+      <button type="button" id="carregar-nuvem">Carregar da nuvem</button>
+      <button type="button" id="sair-nuvem">Sair</button>
+    </div>
+    <p id="mensagem-nuvem" role="status"></p>
+  `;
+  document.querySelector("#cadastro").before(painel);
 
-// Horários em minutos a partir da meia-noite.
-const TURNOS = [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
-const MINUTOS_POR_DIA = TURNOS.reduce((total, [inicio, fim]) => total + fim - inicio, 0);
-const SEGUNDOS_POR_SEMANA = 6 * MINUTOS_POR_DIA * 60;
+  const login = painel.querySelector("#login-nuvem");
+  const acoes = painel.querySelector("#acoes-nuvem");
+  const mensagem = painel.querySelector("#mensagem-nuvem");
+  const botaoSalvar = painel.querySelector("#salvar-nuvem");
+  const botaoCarregar = painel.querySelector("#carregar-nuvem");
+  const botaoSair = painel.querySelector("#sair-nuvem");
+  const botaoEntrar = login.querySelector("button");
 
-const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const ABA = "xl/worksheets/sheet1.xml";
-const ESTILOS = "xl/styles.xml";
-
-let filas = maquinas.map(() => ({inicio: "", itens: []}));
-let modelo = "";
-let importacao;
-let urlDownload;
-
-try {
-  const salvo = JSON.parse(localStorage.getItem(chave));
-  if (salvo?.filas?.length === maquinas.length) {
-    filas = salvo.filas;
-    modelo = salvo.modelo || "";
+  if (!window.supabase) {
+    mensagem.textContent = "A biblioteca da nuvem não carregou. Recarregue a página.";
+    botaoEntrar.disabled = true;
+    return;
   }
-} catch {
-  // A página também pode ser usada sem armazenamento local.
-}
 
-function elemento(tag, pai, texto = "", classe = "") {
-  const el = document.createElement(tag);
-  el.textContent = texto;
-  el.className = classe;
-  pai.append(el);
-  return el;
-}
-
-function botao(pai, texto, acao, classe = "") {
-  const el = elemento("button", pai, texto, classe);
-  el.type = "button";
-  el.onclick = acao;
-  return el;
-}
-
-function invalidarDownload() {
-  $("#download").hidden = true;
-  $("#baixar").removeAttribute("href");
-  if (urlDownload) URL.revokeObjectURL(urlDownload);
-  urlDownload = undefined;
-}
-
-function salvar() {
-  invalidarDownload();
-  try {
-    localStorage.setItem(chave, JSON.stringify({filas, modelo}));
-  } catch {
-    $("#mensagem").textContent =
-      "O navegador não salvou as alterações localmente. Exporte antes de fechar.";
-  }
-}
-
-function formatarOP(valor) {
-  const texto = String(valor ?? "").trim();
-  const numero = texto.match(/^(?:OP-)?(\d{1,5}|0\d{5})$/i)?.[1];
-  return numero ? "OP-" + numero.padStart(6, "0") : texto;
-}
-
-function normalizar(texto) {
-  return texto.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toUpperCase();
-}
-
-function statusProduto(item) {
-  const status = item.status || "";
-  const originalVirtual = normalizar(status) === "VIRTUAL";
-  if (item.virtual ?? originalVirtual) return "VIRTUAL";
-  return originalVirtual ? "" : status;
-}
-
-function mostrarData(segundos) {
-  if (!Number.isFinite(segundos)) return "";
-  const data = new Date(segundos * 1000);
-  if (!Number.isFinite(data.getTime())) return "";
-
-  const iso = data.toISOString();
-  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}`;
-}
-
-function lerData(texto) {
-  const partes = texto.match(/^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2})$/);
-  if (!partes || Number(partes[3]) < 1900) return NaN;
-
-  const [, d, m, a, h, min] = partes;
-  const segundos = Date.parse(`${a}-${m}-${d}T${h}:${min}:00Z`) / 1000;
-  return mostrarData(segundos) === texto ? segundos : NaN;
-}
-
-function janela(instante) {
-  let base = Math.floor(instante / DIA) * DIA;
-
-  while (true) {
-    const domingo = new Date(base * 1000).getUTCDay() === 0;
-
-    if (!domingo) {
-      for (const [inicio, fim] of TURNOS) {
-        const fimTurno = base + fim * 60;
-        if (instante < fimTurno) {
-          return [Math.max(instante, base + inicio * 60), fimTurno];
-        }
-      }
-    }
-
-    base += DIA;
-  }
-}
-
-function somarTrabalho(instante, segundos) {
-  while (true) {
-    const [inicio, fim] = janela(instante);
-    const disponivel = fim - inicio;
-    if (segundos <= disponivel) return inicio + segundos;
-
-    segundos -= disponivel;
-    instante = fim;
-
-    // Cada semana completa tem seis dias produtivos.
-    if (fim % DIA === 22 * 3600 && segundos > SEGUNDOS_POR_SEMANA) {
-      const semanas = Math.ceil(segundos / SEGUNDOS_POR_SEMANA) - 1;
-      instante += semanas * 7 * DIA;
-      segundos -= semanas * SEGUNDOS_POR_SEMANA;
-    }
-  }
-}
-
-function programar(fila) {
-  let cursor = Date.parse(fila.inicio + "Z") / 1000;
-  let opAnterior = "";
-
-  return fila.itens.map((item, i) => {
-    if (Number.isFinite(item.inicioManual)) {
-      cursor = i > 0 && Number.isFinite(cursor)
-        ? Math.max(cursor, item.inicioManual)
-        : item.inicioManual;
-    }
-
-    if (!Number.isFinite(cursor)) return {};
-
-    const inicio = janela(cursor)[0];
-    const op = formatarOP(item.op);
-    const setup = op && op === opAnterior ? 0 : 1800;
-    const producao = item.qtd / item.taxa * 3600 * 1.15;
-    const fim = somarTrabalho(inicio, setup + producao);
-
-    cursor = fim;
-    opAnterior = op;
-    return {inicio, fim};
-  });
-}
-
-function confirmarComEnter(campo) {
-  campo.addEventListener("keydown", evento => {
-    if (evento.key === "Enter") {
-      evento.preventDefault();
-      campo.blur();
-    }
-  });
-}
-
-function entradaNumerica(pai, valor, minimo, maximo, passo, nome) {
-  const el = elemento("input", pai, "", "numero");
-  el.type = "number";
-  el.min = String(minimo);
-  if (maximo !== undefined) el.max = String(maximo);
-  el.step = passo;
-  el.required = true;
-  el.value = valor;
-  el.setAttribute("aria-label", nome);
-  confirmarComEnter(el);
-  return el;
-}
-
-function abrirFiltro(m, coluna, valores, atualizar) {
-  const ativos = filtros[m];
-  const opcoes = [...new Set(valores)].sort((a, b) =>
-    a.localeCompare(b, "pt-BR", {numeric: true})
+  const cliente = window.supabase.createClient(
+    "https://cpyhnzfoqygcfdbrfqfn.supabase.co",
+    "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj"
   );
-  const marcados = new Set(ativos.get(coluna) ?? opcoes);
-  const busca = $("#busca");
-  const todos = $("#todos");
-  const lista = $("#opcoes");
-  let resultados = opcoes;
 
-  busca.value = "";
-  $("#titulo-filtro").textContent = "Filtrar " + colunas[coluna];
+  let sessao;
+  let revisao;
+  let sincronizando = false;
+  let automatico = false;
+  let pendente = false;
+  let temporizador;
 
-  function atualizarTodos() {
-    const quantidade = resultados.filter(valor => marcados.has(valor)).length;
-    todos.checked = quantidade > 0 && quantidade === resultados.length;
-    todos.indeterminate = quantidade > 0 && quantidade < resultados.length;
-    todos.disabled = !resultados.length;
+  const dadosLocais = () => ({filas, modelo});
+  const temDados = () => Boolean(modelo) ||
+    filas.some(fila => fila.inicio || fila.itens.length);
+
+  function comparar(estado) {
+    return JSON.stringify(estado, (_, valor) => {
+      if (!valor || typeof valor !== "object" || Array.isArray(valor)) return valor;
+      return Object.fromEntries(Object.keys(valor).sort().map(chave => [chave, valor[chave]]));
+    });
   }
 
-  function listar() {
-    const termo = normalizar(busca.value);
-    resultados = opcoes.filter(valor => normalizar(valor).includes(termo));
-    lista.replaceChildren();
-
-    for (const valor of resultados) {
-      const rotulo = elemento("label", lista, "", "opcao");
-      const caixa = elemento("input", rotulo);
-      caixa.type = "checkbox";
-      caixa.checked = marcados.has(valor);
-      rotulo.append(valor === "—" ? "(Em branco)" : valor);
-      caixa.onchange = () => {
-        if (caixa.checked) marcados.add(valor);
-        else marcados.delete(valor);
-        atualizarTodos();
-      };
-    }
-
-    if (!resultados.length) elemento("p", lista, "Nenhum valor encontrado.");
-    atualizarTodos();
+  function atualizarControles() {
+    login.hidden = Boolean(sessao);
+    acoes.hidden = !sessao;
+    botaoSalvar.disabled = sincronizando || revisao === undefined;
+    botaoCarregar.disabled = sincronizando;
+    botaoSair.disabled = sincronizando;
   }
 
-  busca.oninput = listar;
-  todos.onchange = () => {
-    for (const valor of resultados) {
-      if (todos.checked) marcados.add(valor);
-      else marcados.delete(valor);
-    }
-    listar();
+  const salvarNoNavegador = salvar;
+
+  salvar = function () {
+    salvarNoNavegador();
+    if (!automatico || !sessao) return;
+
+    pendente = true;
+    mensagem.textContent = "Aguardando sincronização…";
+    clearTimeout(temporizador);
+    temporizador = setTimeout(salvarNaNuvem, 700);
   };
 
-  $("#aplicar-filtro").onclick = () => {
-    const selecao = resultados.filter(valor => marcados.has(valor));
-    if (selecao.length === opcoes.length) ativos.delete(coluna);
-    else ativos.set(coluna, new Set(selecao));
-    $("#filtro").close();
-    atualizar();
-  };
+  async function carregarDaNuvem(aoEntrar = false) {
+    if (!sessao || sincronizando) return;
 
-  $("#limpar-filtro").onclick = () => {
-    ativos.delete(coluna);
-    $("#filtro").close();
-    atualizar();
-  };
+    const antes = comparar(dadosLocais());
+    clearTimeout(temporizador);
+    sincronizando = true;
+    automatico = false;
+    revisao = undefined;
+    atualizarControles();
 
-  $("#cancelar-filtro").onclick = () => $("#filtro").close();
-  listar();
-  $("#filtro").showModal();
-  busca.focus();
-}
+    try {
+      const {data, error} = await cliente.from("mapas_producao")
+        .select("estado, revisao")
+        .eq("user_id", sessao.user.id)
+        .maybeSingle();
 
-function renderizar() {
-  const mapa = $("#mapa");
-  mapa.replaceChildren();
+      if (error) throw error;
 
-  filas.forEach((fila, m) => {
-    const secao = elemento("section", mapa);
-    const cabecalho = elemento("div", secao, "", "cabecalho");
-    elemento("h2", cabecalho, maquinas[m]);
+      if (!data) {
+        revisao = null;
+        mensagem.textContent = "Confira a fila e clique em Salvar na nuvem.";
+        return;
+      }
 
-    const rotuloInicio = elemento("label", cabecalho, "Início da produção");
-    const inicioMaquina = elemento("input", rotuloInicio);
-    inicioMaquina.type = "datetime-local";
-    inicioMaquina.step = "1";
-    inicioMaquina.value = fila.inicio;
-    inicioMaquina.onchange = () => {
-      fila.inicio = inicioMaquina.value;
-      salvar();
-      atualizar();
-    };
+      const filaMudou = antes !== comparar(dadosLocais());
+      const filaDiferente = temDados() && antes !== comparar(data.estado);
 
-    const confirmacao = elemento("div", secao, "", "painel");
-    confirmacao.hidden = true;
-    elemento("p", confirmacao, `Remover todos os itens da ${maquinas[m]}?`);
+      if (filaMudou || (aoEntrar && filaDiferente)) {
+        mensagem.textContent =
+          "Existe uma fila diferente na nuvem. Confira sua cópia local antes de clicar em Carregar da nuvem.";
+        return;
+      }
 
-    botao(confirmacao, "Confirmar limpeza", () => {
-      fila.itens.length = 0;
-      filtros[m].clear();
-      salvar();
+      if (!Array.isArray(data.estado?.filas) || data.estado.filas.length !== filas.length) {
+        throw new Error("O formato da programação na nuvem é inválido.");
+      }
+
+      filas = data.estado.filas;
+      modelo = data.estado.modelo || "";
+      filtros.forEach(filtro => filtro.clear());
+      salvarNoNavegador();
       renderizar();
-    }, "primario");
 
-    botao(confirmacao, "Cancelar", () => {
-      confirmacao.hidden = true;
-    });
+      revisao = data.revisao;
+      pendente = false;
+      automatico = true;
+      mensagem.textContent = "Programação carregada da nuvem.";
+    } catch (erro) {
+      mensagem.textContent = "Não foi possível carregar a programação. " + erro.message;
+    } finally {
+      sincronizando = false;
+      atualizarControles();
+    }
+  }
 
-    const limpar = botao(cabecalho, "Limpar máquina", () => {
-      confirmacao.hidden = !confirmacao.hidden;
-    });
-    limpar.disabled = !fila.itens.length;
+  async function salvarNaNuvem() {
+    if (!sessao || sincronizando || revisao === undefined) return;
 
-    const tabela = elemento("table", elemento("div", secao, "", "tabela"));
-    const cabTabela = tabela.createTHead().insertRow();
-    const corpo = tabela.createTBody();
-    const resumo = elemento("p", secao);
-    resumo.setAttribute("role", "status");
+    const user_id = sessao.user.id;
+    const estado = JSON.parse(JSON.stringify(dadosLocais()));
+    const proxima = (revisao ?? 0) + 1;
 
-    let valores = [];
-    const botoesFiltro = colunas.map((nome, c) => {
-      const th = elemento("th", cabTabela, nome);
-      th.scope = "col";
+    sincronizando = true;
+    pendente = false;
+    atualizarControles();
+    mensagem.textContent = "Salvando na nuvem…";
 
-      const filtro = botao(th, "▾", () => {
-        abrirFiltro(m, c, valores.map(linha => linha[c]), atualizar);
-      }, "filtro");
-      filtro.setAttribute("aria-label", "Filtrar " + nome);
+    try {
+      const tabela = cliente.from("mapas_producao");
+      const resposta = revisao === null
+        ? await tabela.insert({user_id, estado, revisao: proxima})
+            .select("revisao").single()
+        : await tabela.update({estado, revisao: proxima})
+            .eq("user_id", user_id)
+            .eq("revisao", revisao)
+            .select("revisao").maybeSingle();
 
-      return filtro;
-    });
+      if (resposta.error && resposta.error.code !== "23505") throw resposta.error;
 
-    elemento("th", cabTabela, "Posição").scope = "col";
-    elemento("th", cabTabela, "Ações").scope = "col";
-
-    const linhas = fila.itens.map((item, i) => {
-      const linha = corpo.insertRow();
-
-      for (const valor of [maquinas[m], formatarOP(item.op), item.codigo, item.descricao]) {
-        elemento("td", linha, valor || "—");
+      if (!resposta.data) {
+        automatico = false;
+        revisao = undefined;
+        mensagem.textContent =
+          "Outro navegador salvou uma versão mais recente. Exporte sua fila local e depois carregue a versão da nuvem.";
+        return;
       }
 
-      const qtd = entradaNumerica(
-        elemento("td", linha), item.qtd, 0, Math.max(10000000, item.qtd),
-        "any", "Quantidade de " + item.descricao
-      );
-
-      const taxa = entradaNumerica(
-        elemento("td", linha), item.taxa, 0.01,
-        undefined, "any", "Peças por hora de " + item.descricao
-      );
-
-      qtd.onchange = () => {
-        if (!qtd.reportValidity()) return;
-        item.qtd = qtd.valueAsNumber;
-        salvar();
-        atualizar();
-      };
-
-      taxa.onchange = () => {
-        if (!taxa.reportValidity()) return;
-        item.taxa = taxa.valueAsNumber;
-        salvar();
-        atualizar();
-      };
-
-      const status = elemento("td", linha);
-      const celulaInicio = elemento("td", linha);
-      const inicio = elemento("input", celulaInicio, "", "inicio");
-      inicio.placeholder = "DD/MM/AAAA HH:MM";
-      inicio.setAttribute("aria-label", "Início de " + item.descricao);
-      confirmarComEnter(inicio);
-
-      const ajuste = elemento("small", celulaInicio);
-      const fim = elemento("td", linha, "", "fim");
-
-      inicio.oninput = () => inicio.setCustomValidity("");
-      inicio.onchange = () => {
-        const texto = inicio.value.trim();
-        const segundos = texto ? lerData(texto) : undefined;
-
-        if (Number.isNaN(segundos)) {
-          inicio.setCustomValidity("Use uma data válida no formato DD/MM/AAAA HH:MM.");
-          inicio.reportValidity();
-          return;
-        }
-
-        if (segundos === undefined) delete item.inicioManual;
-        else item.inicioManual = segundos;
-
-        salvar();
-        atualizar();
-      };
-
-      const posicao = entradaNumerica(
-        elemento("td", linha), i + 1, 1, fila.itens.length,
-        "1", "Posição na fila de " + item.descricao
-      );
-
-      posicao.onchange = () => {
-        if (!posicao.reportValidity()) return;
-        const origem = linha.sectionRowIndex;
-        const destino = posicao.valueAsNumber - 1;
-        if (origem === destino) return;
-
-        fila.itens.splice(origem, 1);
-        fila.itens.splice(destino, 0, item);
-
-        const [registro] = linhas.splice(origem, 1);
-        linhas.splice(destino, 0, registro);
-        corpo.insertBefore(linha, linhas[destino + 1]?.linha ?? null);
-
-        linhas.forEach((registro, indice) => {
-          registro.posicao.value = indice + 1;
-        });
-
-        salvar();
-        atualizar();
-      };
-
-      const acoes = elemento("td", linha, "", "botoes-linha");
-      const virtual = botao(acoes, "Virtual", () => {
-        item.virtual = statusProduto(item) !== "VIRTUAL";
-        salvar();
-        atualizar();
-      }, "virtual");
-      virtual.setAttribute("aria-label", "Virtual para " + item.descricao);
-
-      botao(acoes, "Remover", () => {
-        fila.itens.splice(linha.sectionRowIndex, 1);
-        salvar();
-        renderizar();
-      });
-
-      return {item, linha, status, virtual, inicio, ajuste, fim, posicao};
-    });
-
-    function atualizar() {
-      const agenda = programar(fila);
-      let visiveis = 0;
-
-      valores = linhas.map(({item, status, virtual, inicio, ajuste, fim}, i) => {
-        const efetivo = mostrarData(agenda[i].inicio);
-        const manual = mostrarData(item.inicioManual);
-        const situacao = statusProduto(item);
-
-        inicio.value = manual || efetivo;
-        ajuste.textContent = manual && manual !== efetivo ? "Efetivo: " + efetivo : "";
-        fim.textContent = mostrarData(agenda[i].fim) || "—";
-        status.textContent = situacao || "—";
-        virtual.setAttribute("aria-pressed", String(situacao === "VIRTUAL"));
-
-        return [
-          maquinas[m], formatarOP(item.op) || "—", item.codigo, item.descricao,
-          String(item.qtd), String(item.taxa), situacao || "—",
-          efetivo || "—", fim.textContent
-        ];
-      });
-
-      linhas.forEach(({linha}, i) => {
-        linha.hidden = [...filtros[m]].some(([coluna, selecao]) =>
-          !selecao.has(valores[i][coluna])
-        );
-        if (!linha.hidden) visiveis++;
-      });
-
-      botoesFiltro.forEach((el, i) => {
-        el.textContent = filtros[m].has(i) ? "●" : "▾";
-      });
-
-      const ultimoFim = mostrarData(agenda.at(-1)?.fim);
-      resumo.textContent = `${visiveis} de ${fila.itens.length} itens visíveis.` +
-        (ultimoFim ? " Último término: " + ultimoFim : "");
-    }
-
-    atualizar();
-  });
-}
-
-const cadastro = $("#cadastro");
-
-maquinas.forEach((nome, i) => {
-  elemento("option", $("#maquinas"), nome).value = i;
-});
-
-cadastro.elements.op.onblur = () => {
-  cadastro.elements.op.value = formatarOP(cadastro.elements.op.value);
-};
-
-cadastro.onsubmit = evento => {
-  evento.preventDefault();
-
-  const dados = new FormData(cadastro);
-  const m = Number(dados.get("maquina"));
-  const codigo = dados.get("codigo").trim();
-  const descricao = dados.get("descricao").trim();
-
-  if (!codigo || !descricao) {
-    $("#mensagem").textContent = "Preencha o código e a descrição.";
-    return;
-  }
-
-  filas[m].itens.push({
-    op: formatarOP(dados.get("op")),
-    codigo,
-    descricao,
-    qtd: Number(dados.get("qtd")),
-    taxa: Number(dados.get("taxa")),
-    status: dados.get("status").trim()
-  });
-
-  cadastro.reset();
-  cadastro.elements.maquina.value = m;
-  $("#mensagem").textContent = "Produto adicionado.";
-  salvar();
-  renderizar();
-};
-
-function abrirXlsx(bytes) {
-  if (!window.fflate) {
-    throw new Error("A biblioteca de Excel não carregou. Verifique a conexão e recarregue a página.");
-  }
-
-  let tamanho = 0;
-  return fflate.unzipSync(bytes, {
-    filter({originalSize}) {
-      tamanho += originalSize;
-      if (tamanho > 40 * 1024 * 1024) throw new Error("A planilha é grande demais.");
-      return true;
-    }
-  });
-}
-
-function lerXML(bytes) {
-  if (!bytes) throw new Error("A estrutura da planilha original não foi encontrada.");
-  const doc = new DOMParser().parseFromString(fflate.strFromU8(bytes), "application/xml");
-  if (doc.documentElement.localName === "parsererror") {
-    throw new Error("O arquivo Excel está danificado.");
-  }
-  return doc;
-}
-
-function tags(no, nome) {
-  return [...no.getElementsByTagNameNS(NS, nome)];
-}
-
-function textoCelula(celula) {
-  return tags(celula, "t")
-    .filter(t => t.parentElement.localName !== "rPh")
-    .map(t => t.textContent)
-    .join("");
-}
-
-function lerLinhas(arquivos, folha) {
-  const strings = arquivos["xl/sharedStrings.xml"]
-    ? tags(lerXML(arquivos["xl/sharedStrings.xml"]), "si").map(textoCelula)
-    : [];
-
-  return tags(folha, "row").map(linha => {
-    const valores = Array(9).fill("");
-
-    for (const celula of tags(linha, "c")) {
-      const coluna = celula.getAttribute("r")?.match(/^([A-I])\d+$/)?.[1];
-      if (!coluna) continue;
-
-      const tipo = celula.getAttribute("t");
-      let valor = tags(celula, "v")[0]?.textContent ?? "";
-
-      if (tipo === "s") valor = valor ? strings[Number(valor)] ?? "" : "";
-      if (tipo === "inlineStr") valor = textoCelula(celula);
-      if (tipo === "e") valor = "";
-
-      valores[coluna.charCodeAt(0) - 65] = valor.trim();
-    }
-
-    return {linha, numero: Number(linha.getAttribute("r")), valores};
-  });
-}
-
-function ehCabecalho(valores) {
-  return normalizar(valores[2]) === "CODIGO" &&
-    normalizar(valores[3]) === "DESCRICAO";
-}
-
-function usaData1904(arquivos) {
-  const livro = lerXML(arquivos["xl/workbook.xml"]);
-  return ["1", "true"].includes(tags(livro, "workbookPr")[0]?.getAttribute("date1904"));
-}
-
-function dataDoExcel(valor, data1904) {
-  const numero = Number(valor);
-  let segundos;
-
-  if (Number.isFinite(numero)) {
-    const origem = data1904 ? 24107 : numero < 60 ? 25568 : 25569;
-    segundos = Math.round((numero - origem) * DIA);
-  } else {
-    segundos = lerData(valor);
-    if (!Number.isFinite(segundos)) {
-      const iso = valor.replace(" ", "T");
-      segundos = Date.parse(iso.endsWith("Z") ? iso : iso + "Z") / 1000;
-    }
-  }
-
-  const data = new Date(segundos * 1000);
-  const ano = data.getUTCFullYear();
-  return ano >= 1900 && ano <= 9999 ? data.toISOString().slice(0, 19) : "";
-}
-
-function base64(bytes) {
-  let texto = "";
-  for (let i = 0; i < bytes.length; i += 8192) {
-    texto += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  }
-  return btoa(texto);
-}
-
-async function importar(arquivo) {
-  const campo = $("#arquivo");
-  if (!arquivo || campo.disabled) return;
-
-  importacao = undefined;
-  $("#importacao").hidden = true;
-  campo.disabled = true;
-  $("#mensagem").textContent = "Lendo a planilha…";
-
-  try {
-    if (!/\.xlsx$/i.test(arquivo.name) || arquivo.size > 10 * 1024 * 1024) {
-      throw new Error("Selecione um arquivo .xlsx de até 10 MB.");
-    }
-
-    const bytes = new Uint8Array(await arquivo.arrayBuffer());
-    const arquivos = abrirXlsx(bytes);
-    const data1904 = usaData1904(arquivos);
-    const novas = maquinas.map(() => ({inicio: "", itens: []}));
-    let secao = -1;
-    let encontrouCabecalho = false;
-    let total = 0;
-
-    for (const {numero, valores} of lerLinhas(arquivos, lerXML(arquivos[ABA]))) {
-      const [maquina, op, codigo, descricao, qtd, taxa, status, inicio] = valores;
-
-      if (ehCabecalho(valores)) {
-        encontrouCabecalho = true;
-        secao = maquinas.indexOf(normalizar(maquina));
-        continue;
+      revisao = resposta.data.revisao;
+      automatico = true;
+      pendente = pendente || comparar(estado) !== comparar(dadosLocais());
+      mensagem.textContent = "Programação salva na nuvem.";
+    } catch (erro) {
+      automatico = false;
+      pendente = true;
+      mensagem.textContent =
+        "O salvamento falhou. A fila ficou neste navegador. " + erro.message;
+    } finally {
+      sincronizando = false;
+      atualizarControles();
+      if (pendente && automatico) {
+        clearTimeout(temporizador);
+        temporizador = setTimeout(salvarNaNuvem, 700);
       }
+    }
+  }
 
-      if (!encontrouCabecalho || !valores.slice(1).some(Boolean)) continue;
+  login.onsubmit = async evento => {
+    evento.preventDefault();
+    const campos = new FormData(login);
+    botaoEntrar.disabled = true;
 
-      const m = maquina ? maquinas.indexOf(normalizar(maquina)) : secao;
-      const quantidade = Number(qtd.replace(",", "."));
-      const pecasHora = Number(taxa.replace(",", "."));
-
-      if (m < 0 || !codigo || !descricao || !qtd ||
-          !Number.isFinite(quantidade) || quantidade < 0 || quantidade > 10000000 ||
-          !Number.isFinite(pecasHora) || pecasHora < 0.01) {
-        throw new Error(`Confira máquina, código, descrição, quantidade e peças/h na linha ${numero}.`);
-      }
-
-      if (inicio && !novas[m].inicio) {
-        novas[m].inicio = dataDoExcel(inicio, data1904);
-        if (!novas[m].inicio) {
-          throw new Error(`Confira a data de início na linha ${numero}.`);
-        }
-      }
-
-      novas[m].itens.push({
-        op, codigo, descricao, qtd: quantidade, taxa: pecasHora,
-        status, linhaModelo: numero
+    try {
+      const {data, error} = await cliente.auth.signInWithPassword({
+        email: campos.get("email").trim(),
+        password: campos.get("senha")
       });
+      if (error) throw error;
 
-      secao = m;
-      total++;
-      if (total > 5000) throw new Error("Importe até 5.000 produtos por vez.");
+      sessao = data.session;
+      login.reset();
+      await carregarDaNuvem(true);
+    } catch (erro) {
+      mensagem.textContent = "Não foi possível entrar. " + erro.message;
+    } finally {
+      botaoEntrar.disabled = false;
+      atualizarControles();
     }
-
-    if (!total) throw new Error("Nenhum produto encontrado no formato do mapa.");
-
-    importacao = {filas: novas, modelo: base64(bytes)};
-    $("#contagem").textContent = arquivo.name + " · " +
-      novas.map((fila, i) => `${maquinas[i]}: ${fila.itens.length}`).join(" | ");
-
-    $("#mensagem").textContent = "";
-    $("#importacao").hidden = false;
-  } catch (erro) {
-    $("#mensagem").textContent = "Não foi possível importar. " + erro.message;
-  } finally {
-    campo.disabled = false;
-  }
-}
-
-$("#arquivo").onchange = evento => {
-  const arquivo = evento.target.files[0];
-  evento.target.value = "";
-  importar(arquivo);
-};
-
-$("#area-importar").ondragover = evento => evento.preventDefault();
-
-$("#area-importar").ondrop = evento => {
-  evento.preventDefault();
-  importar(evento.dataTransfer.files[0]);
-};
-
-$("#confirmar").onclick = () => {
-  if (!importacao) return;
-  ({filas, modelo} = importacao);
-  importacao = undefined;
-  filtros.forEach(filtro => filtro.clear());
-  $("#importacao").hidden = true;
-  $("#mensagem").textContent = "Planilha importada.";
-  salvar();
-  renderizar();
-};
-
-$("#cancelar").onclick = () => {
-  importacao = undefined;
-  $("#importacao").hidden = true;
-};
-
-function escreverCelula(doc, celula, valor) {
-  celula.replaceChildren();
-  celula.removeAttribute("t");
-  if (valor === "" || valor == null) return;
-
-  if (typeof valor === "number") {
-    const numero = doc.createElementNS(NS, "v");
-    numero.textContent = valor;
-    celula.append(numero);
-    return;
-  }
-
-  celula.setAttribute("t", "inlineStr");
-  const conteudo = doc.createElementNS(NS, "is");
-  const texto = doc.createElementNS(NS, "t");
-  texto.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
-  texto.textContent = String(valor).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
-  conteudo.append(texto);
-  celula.append(conteudo);
-}
-
-function estilizarProdutos(doc) {
-  const preenchimentos = tags(doc, "fills")[0];
-  const formatos = tags(doc, "cellXfs")[0];
-  const cache = new Map();
-
-  function criarPreenchimento(rgb) {
-    const id = preenchimentos.children.length;
-    const fill = doc.createElementNS(NS, "fill");
-    const padrao = doc.createElementNS(NS, "patternFill");
-    const frente = doc.createElementNS(NS, "fgColor");
-    const fundo = doc.createElementNS(NS, "bgColor");
-
-    padrao.setAttribute("patternType", "solid");
-    frente.setAttribute("rgb", rgb);
-    fundo.setAttribute("indexed", "64");
-    padrao.append(frente, fundo);
-    fill.append(padrao);
-    preenchimentos.append(fill);
-    preenchimentos.setAttribute("count", preenchimentos.children.length);
-
-    return id;
-  }
-
-  const branco = criarPreenchimento("FFFFFFFF");
-  const rosa = criarPreenchimento("FFFF3399");
-
-  return (celula, virtual, data) => {
-    const original = Number(celula.getAttribute("s") || 0);
-    const preenchimento = virtual ? rosa : branco;
-    const chaveEstilo = `${original}:${preenchimento}:${data}`;
-
-    if (!cache.has(chaveEstilo)) {
-      const estilo = formatos.children[original].cloneNode(true);
-      estilo.setAttribute("fillId", preenchimento);
-      estilo.setAttribute("applyFill", "1");
-
-      if (data) {
-        estilo.setAttribute("numFmtId", "22");
-        estilo.setAttribute("applyNumberFormat", "1");
-      }
-
-      cache.set(chaveEstilo, formatos.children.length);
-      formatos.append(estilo);
-      formatos.setAttribute("count", formatos.children.length);
-    }
-
-    celula.setAttribute("s", cache.get(chaveEstilo));
   };
-}
 
-function montarExcel() {
-  if (!modelo) throw new Error("Importe a planilha original primeiro para carregar o layout.");
+  botaoSalvar.onclick = salvarNaNuvem;
 
-  const bytes = Uint8Array.from(atob(modelo), caractere => caractere.charCodeAt(0));
-  const arquivos = abrirXlsx(bytes);
-  const folha = lerXML(arquivos[ABA]);
-  const estilos = lerXML(arquivos[ESTILOS]);
-  const aplicarEstilo = estilizarProdutos(estilos);
-  const origemData = usaData1904(arquivos) ? 24107 : 25569;
+  botaoCarregar.onclick = () => {
+    if (temDados() && !window.confirm("Substituir a fila deste navegador pela versão da nuvem?")) return;
+    carregarDaNuvem();
+  };
 
-  const referencias = lerLinhas(arquivos, folha);
-  const porNumero = new Map(referencias.map(ref => [ref.numero, ref.linha]));
-  const cabecalhos = referencias.filter(ref => ehCabecalho(ref.valores));
+  botaoSair.onclick = async () => {
+    clearTimeout(temporizador);
+    if (pendente && revisao !== undefined) await salvarNaNuvem();
+    if (pendente) return;
 
-  const exemplo = referencias.find(ref =>
-    !ehCabecalho(ref.valores) &&
-    maquinas.includes(normalizar(ref.valores[0])) &&
-    ref.valores[2]
-  )?.linha;
-
-  if (!cabecalhos.length || !exemplo || !porNumero.has(1)) {
-    throw new Error("O modelo não tem as linhas de referência do mapa.");
-  }
-
-  const saida = [porNumero.get(1).cloneNode(true)];
-
-  filas.forEach((fila, m) => {
-    const modeloCabecalho = cabecalhos.find(ref =>
-      normalizar(ref.valores[0]) === maquinas[m]
-    ) ?? cabecalhos[0];
-
-    const cabecalho = modeloCabecalho.linha.cloneNode(true);
-    escreverCelula(folha, tags(cabecalho, "c")[0], m === 0 ? "MAQUINA" : maquinas[m]);
-    saida.push(cabecalho);
-
-    const agenda = programar(fila);
-
-    fila.itens.forEach((item, i) => {
-      const linha = (porNumero.get(item.linhaModelo) ?? exemplo).cloneNode(true);
-      const status = statusProduto(item);
-
-      const valores = [
-        maquinas[m], formatarOP(item.op), item.codigo, item.descricao,
-        item.qtd, item.taxa, status, agenda[i].inicio, agenda[i].fim
-      ];
-
-      const celulas = new Map(tags(linha, "c").map(c => [c.getAttribute("r")[0], c]));
-
-      valores.forEach((valor, c) => {
-        const letra = String.fromCharCode(65 + c);
-        let celula = celulas.get(letra);
-
-        if (!celula) {
-          celula = folha.createElementNS(NS, "c");
-          celula.setAttribute("r", letra + linha.getAttribute("r"));
-        }
-
-        linha.append(celula);
-        const data = c >= 7;
-        aplicarEstilo(celula, status === "VIRTUAL", data);
-
-        const conteudo = data
-          ? (Number.isFinite(valor) ? Math.round(valor) / DIA + origemData : null)
-          : valor;
-
-        escreverCelula(folha, celula, conteudo);
-      });
-
-      saida.push(linha);
-    });
-  });
-
-  saida.forEach((linha, i) => {
-    const numero = i + 1;
-    linha.setAttribute("r", numero);
-
-    tags(linha, "c").forEach(celula => {
-      const endereco = celula.getAttribute("r");
-      celula.setAttribute("r", endereco.replace(/\d+$/, String(numero)));
-    });
-  });
-
-  tags(folha, "sheetData")[0].replaceChildren(...saida);
-  tags(folha, "dimension")[0]?.setAttribute("ref", `A1:I${saida.length}`);
-
-  const serializar = doc => fflate.strToU8(new XMLSerializer().serializeToString(doc));
-  arquivos[ABA] = serializar(folha);
-  arquivos[ESTILOS] = serializar(estilos);
-
-  // Remove a cadeia antiga de fórmulas das linhas substituídas.
-  delete arquivos["xl/calcChain.xml"];
-
-  for (const caminho of ["[Content_Types].xml", "xl/_rels/workbook.xml.rels"]) {
-    if (!arquivos[caminho]) continue;
-    const doc = lerXML(arquivos[caminho]);
-
-    for (const el of [...doc.documentElement.children]) {
-      const parte = el.getAttribute("PartName") || "";
-      const tipo = el.getAttribute("Type") || "";
-      if (parte.endsWith("/calcChain.xml") || tipo.endsWith("/calcChain")) {
-        el.remove();
-      }
+    const {error} = await cliente.auth.signOut();
+    if (error) {
+      mensagem.textContent = "Não foi possível sair. " + error.message;
+      return;
     }
 
-    arquivos[caminho] = serializar(doc);
-  }
+    sessao = undefined;
+    revisao = undefined;
+    automatico = false;
+    atualizarControles();
+    mensagem.textContent = "Sessão encerrada.";
+  };
 
-  return fflate.zipSync(arquivos);
-}
-
-$("#exportar").onclick = () => {
-  invalidarDownload();
-
-  try {
-    const bytes = montarExcel();
-    const blob = new Blob([bytes], {
-      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  botaoEntrar.disabled = true;
+  cliente.auth.getSession()
+    .then(async ({data, error}) => {
+      if (error) throw error;
+      sessao = data.session;
+      atualizarControles();
+      if (sessao) await carregarDaNuvem(true);
+    })
+    .catch(erro => {
+      mensagem.textContent = "Não foi possível recuperar a sessão. " + erro.message;
+    })
+    .finally(() => {
+      botaoEntrar.disabled = false;
     });
-
-    urlDownload = URL.createObjectURL(blob);
-    $("#baixar").href = urlDownload;
-    $("#download").hidden = false;
-    $("#mensagem").textContent = "";
-    $("#baixar").focus();
-  } catch (erro) {
-    $("#mensagem").textContent = "Não foi possível preparar o Excel. " + erro.message;
-  }
-};
-
-renderizar();
+})();
 </script>
-</body>
-</html>
