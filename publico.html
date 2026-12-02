@@ -32,7 +32,7 @@
     .virtual { background: #ffd5e8; }
     tr.linha-produzida { background: #e8f7ed; }
       [hidden] { display: none !important; }
-    .acoes, #acesso { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
+    .acoes { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
     label { display: grid; gap: 4px; }
     input, textarea { font: inherit; border: 1px solid #aa9da0; border-radius: 4px; padding: 6px; }
     dialog { max-width: min(420px, 85vw); border: 1px solid #e7dddd; border-radius: 6px; }
@@ -69,11 +69,8 @@
     <button id="exportar" type="button" disabled>Exportar Excel</button>
     <a id="baixar" download="programacao-fabrica.xlsx" hidden>Baixar planilha .xlsx</a>
   </div>
-  <form id="acesso">
-    <label>E-mail <input type="email" name="email" autocomplete="username" required></label>
-    <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
-    <button type="submit">Entrar para apontar</button>
-  </form>
+  <a id="acesso" href="index.html">Entrar para apontar</a>
+  <a id="abrir-edicao" href="index.html" hidden>Abrir mapa de edição</a>
   <button id="sair" type="button" class="secundario" hidden>Sair do apontamento</button>
   <p id="mensagem-acesso" role="status"></p>
   <p id="mensagem" role="status"></p>
@@ -307,6 +304,10 @@ let autorizado = false;
 let consultando = false;
 const ocupados = new Set();
 const acesso = document.querySelector("#acesso");
+const abrirEdicao = document.querySelector("#abrir-edicao");
+const urlLogin = new URL("index.html", location.href);
+if (ehSopro) urlLogin.searchParams.set("area", "sopro");
+acesso.href = abrirEdicao.href = urlLogin.href;
 const mensagemAcesso = document.querySelector("#mensagem-acesso");
 const dialogo = document.querySelector("#nota");
 const textoNota = document.querySelector("#texto-nota");
@@ -317,9 +318,7 @@ let urlExcel;
 let itemDaNota;
 let versaoSessao = 0;
 
-const cliente = window.supabase?.createClient(projeto, chavePublica, {
-  auth: {storageKey: "mapa-fabrica-auth"}
-});
+const cliente = window.supabase?.createClient(projeto, chavePublica);
 
 function podeEditar(item) {
   return autorizado && Boolean(item.idProducao);
@@ -336,6 +335,7 @@ async function verificarAcesso(sessao) {
   const atual = ++versaoSessao;
   autorizado = false;
   acesso.hidden = Boolean(sessao);
+  abrirEdicao.hidden = true;
   document.querySelector("#sair").hidden = !sessao;
   if (!sessao) {
     mensagemAcesso.textContent = "Entre para registrar produção e observações.";
@@ -343,9 +343,10 @@ async function verificarAcesso(sessao) {
     return;
   }
 
-  const {data, error} = await cliente.rpc("fabrica_pode_atualizar");
+  const {data, error} = await cliente.rpc("mapa_perfil");
   if (atual !== versaoSessao) return;
-  autorizado = !error && data === true;
+  autorizado = !error && (data === "admin" || data === "operacao");
+  abrirEdicao.hidden = error || data !== "admin";
   mensagemAcesso.textContent = autorizado ? "Acesso de apontamento ativo." :
     "Esta conta tem acesso à consulta. Peça à responsável para liberar os apontamentos.";
   renderizar(filasAtuais);
@@ -362,26 +363,8 @@ if (cliente) {
   mensagemAcesso.textContent = "O login está indisponível. A consulta continua disponível.";
 }
 
-acesso.onsubmit = async evento => {
-  evento.preventDefault();
-  const campos = new FormData(acesso);
-  const entrar = acesso.querySelector("button");
-  entrar.disabled = true;
-  try {
-    const {error} = await cliente.auth.signInWithPassword({
-      email: campos.get("email").trim(), password: campos.get("senha")
-    });
-    if (error) throw error;
-    acesso.reset();
-  } catch {
-    mensagemAcesso.textContent = "Não foi possível entrar. Confira o e-mail e a senha.";
-  } finally {
-    entrar.disabled = false;
-  }
-};
-
 document.querySelector("#sair").onclick = async () => {
-  const {error} = await cliente.auth.signOut();
+  const {error} = await cliente.auth.signOut({scope: "local"});
   if (error) mensagemAcesso.textContent = "Não foi possível encerrar a sessão. Tente novamente.";
 };
 
