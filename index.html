@@ -107,6 +107,7 @@
     .login-area { max-width: 400px; margin: 9vh auto 0; padding: 24px; }
     .login-area form { display: grid; gap: 12px; margin-top: 16px; }
     .login-area a { color: #a91120; }
+    .campo-op { width: 13ch; font-variant-numeric: tabular-nums; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
@@ -604,7 +605,24 @@ function renderizar() {
     const linhas = fila.itens.map((item, i) => {
       const linha = corpo.insertRow();
 
-      for (const valor of [maquinas[m], formatarOP(item.op), item.codigo, item.descricao]) {
+      elemento("td", linha, maquinas[m]);
+
+      const op = elemento("input", elemento("td", linha), "", "campo-op");
+      op.type = "text";
+      op.value = formatarOP(item.op);
+      op.placeholder = "OP";
+      op.setAttribute("aria-label", "OP de " + item.descricao);
+      confirmarComEnter(op);
+      op.onchange = () => {
+        const valor = formatarOP(op.value);
+        op.value = valor;
+        if (valor === String(item.op ?? "")) return;
+        item.op = valor;
+        salvar();
+        atualizar();
+      };
+
+      for (const valor of [item.codigo, item.descricao]) {
         elemento("td", linha, valor || "—");
       }
 
