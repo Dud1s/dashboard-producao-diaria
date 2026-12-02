@@ -101,14 +101,21 @@
     }
     .alvo-maquina { padding: 8px; border: 1px dashed #a91120; border-radius: 4px; color: #a91120; }
     .sobre-destino { background: #fff1f3; outline: 2px solid #a91120; }
+    .abas-area { display: flex; gap: 8px; margin: 12px 0; }
+    .abas-area a { padding: 6px 14px; border: 1px solid #a91120; border-radius: 4px; color: #a91120; text-decoration: none; }
+    .abas-area a[aria-current="page"] { background: #a91120; color: white; }
   </style>
 </head>
 
 <body>
 <main>
   <h1>Mapa de Produção</h1>
+  <nav class="abas-area" aria-label="Áreas de produção">
+    <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
+    <a href="?area=sopro" id="aba-sopro">Sopro</a>
+  </nav>
   <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
-  <p>Pausas de 10:00 a 10:40 e de 17:00 a 17:40. Setup de 30 minutos por OP e acréscimo de 15% no tempo de produção.</p>
+  <p id="regras-area">Pausas de 10:00 a 10:40 e de 17:00 a 17:40. Setup de 30 minutos por OP e acréscimo de 15% no tempo de produção.</p>
 
   <form id="cadastro" class="painel">
     <h2>Adicionar produto</h2>
@@ -171,14 +178,25 @@
 "use strict";
 
 const $ = seletor => document.querySelector(seletor);
-const maquinas = Array.from({length: 5}, (_, i) => "INJETORA " + (i + 1));
+const ehSopro = new URLSearchParams(location.search).get("area") === "sopro";
+const areaAtual = ehSopro ? "sopro" : "injetoras";
+const nomeArea = ehSopro ? "Sopro" : "Injetoras";
+const nomeMaquina = i => (ehSopro ? "SOPRO " : "INJETORA ") + (i + 1);
+document.querySelector("#aba-" + areaAtual).setAttribute("aria-current", "page");
+document.title += " — " + nomeArea;
+const maquinas = Array.from({length: ehSopro ? 4 : 5}, (_, i) => nomeMaquina(i));
+if (ehSopro) {
+  $("#regras-area").textContent = "Turnos contínuos, sem pausas. Setup de 60 minutos por OP e acréscimo de 15% no tempo de produção.";
+  $("#baixar").download = "MAPA DE PRODUÇÃO - SOPRO.xlsx";
+}
+
 const colunas = ["Máquina", "OP", "Código", "Descrição", "Qtd.", "Peças/h", "Status", "Início", "Fim"];
 const filtros = maquinas.map(() => new Map());
-const chave = "mapa-producao-html-v2";
+const chave = ehSopro ? "mapa-producao-sopro-v1" : "mapa-producao-html-v2";
 const DIA = 86400;
 
 // Horários em minutos a partir da meia-noite.
-const TURNOS = [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
+const TURNOS = ehSopro ? [[360, 1320]] : [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
 const MINUTOS_POR_DIA = TURNOS.reduce((total, [inicio, fim]) => total + fim - inicio, 0);
 const SEGUNDOS_POR_SEMANA = 6 * MINUTOS_POR_DIA * 60;
 
@@ -320,7 +338,7 @@ function programar(fila) {
 
     const inicio = janela(cursor)[0];
     const op = formatarOP(item.op);
-    const setup = op && op === opAnterior ? 0 : 1800;
+    const setup = op && op === opAnterior ? 0 : (ehSopro ? 3600 : 1800);
     const producao = item.qtd / item.taxa * 3600 * 1.15;
     const fim = somarTrabalho(inicio, setup + producao);
 
@@ -1023,9 +1041,10 @@ function estilizarProdutos(doc) {
 }
 
 function montarExcel() {
-  if (!modelo) throw new Error("Importe a planilha original primeiro para carregar o layout.");
-
-  const bytes = Uint8Array.from(atob(modelo), caractere => caractere.charCodeAt(0));
+  const modeloSopro = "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";
+  const modeloUsado = modelo || (ehSopro ? modeloSopro : "");
+  if (!modeloUsado) throw new Error("Importe a planilha original primeiro para carregar o layout.");
+  const bytes = Uint8Array.from(atob(modeloUsado), caractere => caractere.charCodeAt(0));
   const arquivos = abrirXlsx(bytes);
   const folha = lerXML(arquivos[ABA]);
   const estilos = lerXML(arquivos[ESTILOS]);
@@ -1207,6 +1226,16 @@ renderizar();
   let temporizador;
 
   const dadosLocais = () => ({filas, modelo});
+  const dadosDaArea = estado => ehSopro ? estado?.sopro : (estado ? {filas: estado.filas, modelo: estado.modelo || ""} : undefined);
+  let estadoRemoto;
+  document.querySelectorAll(".abas-area a").forEach(link => {
+    link.addEventListener("click", evento => {
+      if (sincronizando || (pendente && automatico)) {
+        evento.preventDefault();
+        mensagem.textContent = "Aguarde a sincronização terminar antes de trocar de aba.";
+      }
+    });
+  });
   const temDados = () => Boolean(modelo) ||
     filas.some(fila => fila.inicio || fila.itens.length);
 
@@ -1255,14 +1284,16 @@ renderizar();
 
       if (error) throw error;
 
-      if (!data) {
-        revisao = null;
-        mensagem.textContent = "Confira a fila e clique em Salvar na nuvem.";
+      estadoRemoto = data?.estado;
+      const remoto = dadosDaArea(estadoRemoto);
+      if (!remoto?.filas) {
+        revisao = data?.revisao ?? null;
+        mensagem.textContent = "Confira a fila de " + nomeArea + " e clique em Salvar na nuvem.";
         return;
       }
 
       const filaMudou = antes !== comparar(dadosLocais());
-      const filaDiferente = temDados() && antes !== comparar(data.estado);
+      const filaDiferente = temDados() && antes !== comparar(remoto);
 
       if (filaMudou || (aoEntrar && filaDiferente)) {
         mensagem.textContent =
@@ -1270,12 +1301,12 @@ renderizar();
         return;
       }
 
-      if (!Array.isArray(data.estado?.filas) || data.estado.filas.length !== filas.length) {
+      if (!Array.isArray(remoto.filas) || remoto.filas.length !== maquinas.length) {
         throw new Error("O formato da programação na nuvem é inválido.");
       }
 
-      filas = data.estado.filas;
-      modelo = data.estado.modelo || "";
+      filas = JSON.parse(JSON.stringify(remoto.filas));
+      modelo = remoto.modelo || "";
       filtros.forEach(filtro => filtro.clear());
       salvarNoNavegador();
       renderizar();
@@ -1306,7 +1337,10 @@ renderizar();
       }
     }
     if (atribuiuIds) salvarNoNavegador();
-    const estado = JSON.parse(JSON.stringify(dadosLocais()));
+    const dadosArea = JSON.parse(JSON.stringify(dadosLocais()));
+    const estado = ehSopro
+      ? {...(estadoRemoto ?? {}), sopro: dadosArea}
+      : {...(estadoRemoto ?? {}), ...dadosArea};
     const proxima = (revisao ?? 0) + 1;
 
     sincronizando = true;
@@ -1327,6 +1361,16 @@ renderizar();
       if (resposta.error && resposta.error.code !== "23505") throw resposta.error;
 
       if (!resposta.data) {
+        const atual = await cliente.from("mapas_producao").select("estado, revisao").eq("user_id", user_id).maybeSingle();
+        if (atual.error) throw atual.error;
+        if (atual.data && comparar(dadosDaArea(atual.data.estado)) === comparar(dadosDaArea(estadoRemoto))) {
+          estadoRemoto = atual.data.estado;
+          revisao = atual.data.revisao;
+          pendente = true;
+          automatico = true;
+          mensagem.textContent = "Sincronizando as duas áreas…";
+          return;
+        }
         automatico = false;
         revisao = undefined;
         mensagem.textContent =
@@ -1335,8 +1379,9 @@ renderizar();
       }
 
       revisao = resposta.data.revisao;
+      estadoRemoto = estado;
       automatico = true;
-      pendente = pendente || comparar(estado) !== comparar(dadosLocais());
+      pendente = pendente || comparar(dadosArea) !== comparar(dadosLocais());
       mensagem.textContent = "Programação salva na nuvem.";
     } catch (erro) {
       automatico = false;
