@@ -30,6 +30,7 @@
     th { background: #a91120; color: white; }
     td:nth-last-child(-n+2) { white-space: nowrap; }
     .virtual { background: #ffd5e8; }
+    tr.linha-produzida { background: #e8f7ed; }
       [hidden] { display: none !important; }
     .acoes, #acesso { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
     label { display: grid; gap: 4px; }
@@ -211,7 +212,8 @@ function renderizar(filas) {
     fila.itens.forEach((item, i) => {
       const linha = corpo.insertRow();
       const status = statusProduto(item);
-      if (status === "VIRTUAL") linha.className = "virtual";
+      if (item.produzido) linha.className = "linha-produzida";
+      else if (status === "VIRTUAL") linha.className = "virtual";
 
       const valores = [
         nome, i + 1, formatarOP(item.op), item.codigo, item.descricao,
