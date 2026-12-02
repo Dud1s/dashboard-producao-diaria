@@ -41,7 +41,13 @@
     button:disabled { cursor: wait; opacity: .6; }
     .secundario { color: #a91120; background: white; }
     .nota-marcada { color: #604800; border-color: #a48428; background: #fff4c7; }
-    .produzido { border-color: #15703a; background: #e8f7ed; color: #14582f; }
+    .situacao {
+      border: 1px solid #aa9da0; border-radius: 4px; padding: 6px;
+      background: white; color: #241f20; font: inherit;
+    }
+    .situacao[data-valor="produzido"] { border-color: #15703a; color: #14582f; }
+    .situacao[data-valor="em_producao"] { border-color: #876721; color: #684b0c; }
+    .situacao[data-valor="adiado"] { color: #62585a; }
     #baixar { color: #a91120; font-weight: 650; padding: 7px 0; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
@@ -212,7 +218,7 @@ function renderizar(filas) {
     fila.itens.forEach((item, i) => {
       const linha = corpo.insertRow();
       const status = statusProduto(item);
-      if (item.produzido) linha.className = "linha-produzida";
+      if (situacaoProduto(item) === "produzido") linha.className = "linha-produzida";
       else if (status === "VIRTUAL") linha.className = "virtual";
 
       const valores = [
@@ -357,7 +363,8 @@ async function atualizarItem(item, campos) {
   if (!podeEditar(item) || ocupados.has(item.idProducao)) return false;
   ocupados.add(item.idProducao);
   try {
-    const {data, error} = await cliente.rpc("fabrica_atualizar", {p_produto: item.idProducao, ...campos});
+    const operacao = "p_situacao" in campos ? "fabrica_mudar_situacao" : "fabrica_atualizar";
+    const {data, error} = await cliente.rpc(operacao, {p_produto: item.idProducao, ...campos});
     if (error) throw error;
     const atual = filasAtuais.flatMap(fila => fila.itens).find(produto => produto.idProducao === item.idProducao);
     if (atual) Object.assign(atual, data);
@@ -394,23 +401,42 @@ document.querySelector("#form-nota").onsubmit = async evento => {
 
 document.querySelector("#fechar-nota").onclick = () => dialogo.close();
 
+const rotulosSituacao = new Map([
+  ["pendente", "Pendente"],
+  ["em_producao", "Em produção"],
+  ["produzido", "Produzido"],
+  ["adiado", "Adiado"]
+]);
+
+function situacaoProduto(item) {
+  return rotulosSituacao.has(item.situacao) ? item.situacao :
+    item.produzido ? "produzido" : "pendente";
+}
+
 function botoesDaFabrica(linha, item) {
   const celula = elemento("td", linha);
-  const situacao = item.produzido ? "Produzido" : "Pendente";
+  const situacao = situacaoProduto(item);
 
   if (podeEditar(item)) {
-    const status = elemento("button", celula, item.produzido ? "✓ Produzido" : "OK — Produzido");
-    status.type = "button";
-    status.className = item.produzido ? "produzido" : "secundario";
-    status.setAttribute("aria-pressed", String(Boolean(item.produzido)));
-    status.setAttribute("aria-label", (item.produzido ? "Desmarcar produzido" : "Marcar produzido") + " — " + item.descricao);
-    status.onclick = async () => {
-      status.disabled = true;
-      await atualizarItem(item, {p_produzido: !item.produzido});
-      status.disabled = false;
+    const seletor = elemento("select", celula);
+    seletor.className = "situacao";
+    seletor.dataset.valor = situacao;
+    seletor.setAttribute("aria-label", "Status de produção — " + item.descricao);
+    for (const [valor, rotulo] of rotulosSituacao) {
+      if (valor === "pendente" && situacao !== valor) continue;
+      const opcao = elemento("option", seletor, rotulo);
+      opcao.value = valor;
+      opcao.disabled = valor === "pendente";
+    }
+    seletor.value = situacao;
+    seletor.onchange = async () => {
+      const escolha = seletor.value;
+      seletor.disabled = true;
+      if (!await atualizarItem(item, {p_situacao: escolha})) seletor.value = situacao;
+      seletor.disabled = false;
     };
   } else {
-    elemento("span", celula, situacao);
+    elemento("span", celula, rotulosSituacao.get(situacao));
   }
 
   const notas = elemento("td", linha);
@@ -440,7 +466,7 @@ function gerarExcel() {
         "INJETORA " + (m + 1), i + 1, formatarOP(item.op), item.codigo,
         item.descricao, item.qtd, item.taxa, statusProduto(item),
         dataExcel(agenda[i].inicio), dataExcel(agenda[i].fim),
-        item.produzido ? "Produzido" : "Pendente", item.observacao ? "Ver nota" : ""
+        rotulosSituacao.get(situacaoProduto(item)), item.observacao ? "Ver nota" : ""
       ]);
     });
   });
