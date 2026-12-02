@@ -105,6 +105,7 @@
     .abas-area a { padding: 6px 14px; border: 1px solid #a91120; border-radius: 4px; color: #a91120; text-decoration: none; }
     .abas-area a[aria-current="page"] { background: #a91120; color: white; }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
 
 <body>
@@ -144,7 +145,7 @@
 
   <div id="importacao" class="painel" hidden>
     <strong id="contagem"></strong>
-    <p>Confirme para substituir as filas pelos produtos da planilha.</p>
+    <p>Confirme para substituir as filas da aba aberta pelos produtos da planilha.</p>
     <button class="primario" id="confirmar" type="button">Confirmar importação</button>
     <button id="cancelar" type="button">Cancelar</button>
   </div>
@@ -187,22 +188,17 @@ document.title += " — " + nomeArea;
 const maquinas = Array.from({length: ehSopro ? 4 : 5}, (_, i) => nomeMaquina(i));
 if (ehSopro) {
   $("#regras-area").textContent = "Turnos contínuos, sem pausas. Setup de 60 minutos por OP e acréscimo de 15% no tempo de produção.";
-  $("#baixar").download = "MAPA DE PRODUÇÃO - SOPRO.xlsx";
+  document.querySelector("[name=status]").parentElement.hidden = true;
 }
 
-const colunas = ["Máquina", "OP", "Código", "Descrição", "Qtd.", "Peças/h", "Status", "Início", "Fim"];
+const colunas = ["Máquina", "OP", "Código", "Descrição", "Qtd.", "Peças/h", ehSopro ? "Status de produção" : "Status", "Início", "Fim"];
 const filtros = maquinas.map(() => new Map());
 const chave = ehSopro ? "mapa-producao-sopro-v1" : "mapa-producao-html-v2";
 const DIA = 86400;
 
 // Horários em minutos a partir da meia-noite.
-const TURNOS = ehSopro ? [[360, 1320]] : [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
-const MINUTOS_POR_DIA = TURNOS.reduce((total, [inicio, fim]) => total + fim - inicio, 0);
-const SEGUNDOS_POR_SEMANA = 6 * MINUTOS_POR_DIA * 60;
 
 const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const ABA = "xl/worksheets/sheet1.xml";
-const ESTILOS = "xl/styles.xml";
 
 let filas = maquinas.map(() => ({inicio: "", itens: []}));
 let modelo = "";
@@ -261,7 +257,8 @@ function normalizar(texto) {
   return texto.normalize("NFD").replace(/\p{Diacritic}/gu, "").trim().toUpperCase();
 }
 
-function statusProduto(item) {
+function statusProduto(item, sopro = ehSopro) {
+  if (sopro) return statusSopro({...item, ...apontamentosExcel.get(item.idProducao)});
   const status = item.status || "";
   const originalVirtual = normalizar(status) === "VIRTUAL";
   if (item.virtual ?? originalVirtual) return "VIRTUAL";
@@ -286,14 +283,14 @@ function lerData(texto) {
   return mostrarData(segundos) === texto ? segundos : NaN;
 }
 
-function janela(instante) {
+function janela(instante, janelas) {
   let base = Math.floor(instante / DIA) * DIA;
 
   while (true) {
     const domingo = new Date(base * 1000).getUTCDay() === 0;
 
     if (!domingo) {
-      for (const [inicio, fim] of TURNOS) {
+      for (const [inicio, fim] of janelas) {
         const fimTurno = base + fim * 60;
         if (instante < fimTurno) {
           return [Math.max(instante, base + inicio * 60), fimTurno];
@@ -305,9 +302,9 @@ function janela(instante) {
   }
 }
 
-function somarTrabalho(instante, segundos) {
+function somarTrabalho(instante, segundos, janelas, segundosSemana) {
   while (true) {
-    const [inicio, fim] = janela(instante);
+    const [inicio, fim] = janela(instante, janelas);
     const disponivel = fim - inicio;
     if (segundos <= disponivel) return inicio + segundos;
 
@@ -315,15 +312,17 @@ function somarTrabalho(instante, segundos) {
     instante = fim;
 
     // Cada semana completa tem seis dias produtivos.
-    if (fim % DIA === 22 * 3600 && segundos > SEGUNDOS_POR_SEMANA) {
-      const semanas = Math.ceil(segundos / SEGUNDOS_POR_SEMANA) - 1;
+    if (fim % DIA === 22 * 3600 && segundos > segundosSemana) {
+      const semanas = Math.ceil(segundos / segundosSemana) - 1;
       instante += semanas * 7 * DIA;
-      segundos -= semanas * SEGUNDOS_POR_SEMANA;
+      segundos -= semanas * segundosSemana;
     }
   }
 }
 
-function programar(fila) {
+function programar(fila, sopro = ehSopro) {
+  const janelas = sopro ? [[360, 1320]] : [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
+  const segundosSemana = 6 * janelas.reduce((total, [a, b]) => total + b - a, 0) * 60;
   let cursor = Date.parse(fila.inicio + "Z") / 1000;
   let opAnterior = "";
 
@@ -336,11 +335,11 @@ function programar(fila) {
 
     if (!Number.isFinite(cursor)) return {};
 
-    const inicio = janela(cursor)[0];
+    const inicio = janela(cursor, janelas)[0];
     const op = formatarOP(item.op);
-    const setup = op && op === opAnterior ? 0 : (ehSopro ? 3600 : 1800);
+    const setup = op && op === opAnterior ? 0 : (sopro ? 3600 : 1800);
     const producao = item.qtd / item.taxa * 3600 * 1.15;
-    const fim = somarTrabalho(inicio, setup + producao);
+    const fim = somarTrabalho(inicio, setup + producao, janelas, segundosSemana);
 
     cursor = fim;
     opAnterior = op;
@@ -614,6 +613,7 @@ function renderizar() {
       };
 
       const status = elemento("td", linha);
+      if (ehSopro && item.idProducao) status.dataset.statusProduto = item.idProducao;
       const celulaInicio = elemento("td", linha);
       const inicio = elemento("input", celulaInicio, "", "inicio");
       inicio.placeholder = "DD/MM/AAAA HH:MM";
@@ -669,12 +669,15 @@ function renderizar() {
 
       const acoes = elemento("td", linha, "", "botoes-linha");
       adicionarTransferencia(acoes, m, item);
-      const virtual = botao(acoes, "Virtual", () => {
-        item.virtual = statusProduto(item) !== "VIRTUAL";
-        salvar();
-        atualizar();
-      }, "virtual");
-      virtual.setAttribute("aria-label", "Virtual para " + item.descricao);
+      let virtual;
+      if (!ehSopro) {
+        virtual = botao(acoes, "Virtual", () => {
+          item.virtual = statusProduto(item) !== "VIRTUAL";
+          salvar();
+          atualizar();
+        }, "virtual");
+        virtual.setAttribute("aria-label", "Virtual para " + item.descricao);
+      }
 
       botao(acoes, "Remover", () => {
         fila.itens.splice(linha.sectionRowIndex, 1);
@@ -698,7 +701,7 @@ function renderizar() {
         ajuste.textContent = manual && manual !== efetivo ? "Efetivo: " + efetivo : "";
         fim.textContent = mostrarData(agenda[i].fim) || "—";
         status.textContent = situacao || "—";
-        virtual.setAttribute("aria-pressed", String(situacao === "VIRTUAL"));
+        virtual?.setAttribute("aria-pressed", String(situacao === "VIRTUAL"));
 
         return [
           maquinas[m], formatarOP(item.op) || "—", item.codigo, item.descricao,
@@ -756,7 +759,7 @@ cadastro.onsubmit = evento => {
     descricao,
     qtd: Number(dados.get("qtd")),
     taxa: Number(dados.get("taxa")),
-    status: dados.get("status").trim()
+    status: ehSopro ? "" : dados.get("status").trim()
   });
 
   cadastro.reset();
@@ -857,12 +860,26 @@ function dataDoExcel(valor, data1904) {
   return ano >= 1900 && ano <= 9999 ? data.toISOString().slice(0, 19) : "";
 }
 
-function base64(bytes) {
-  let texto = "";
-  for (let i = 0; i < bytes.length; i += 8192) {
-    texto += String.fromCharCode(...bytes.subarray(i, i + 8192));
+function localizarAba(arquivos) {
+  const livro = lerXML(arquivos["xl/workbook.xml"]);
+  const abas = tags(livro, "sheet");
+  const desejada = ehSopro ? "SOPRO" : "INJETORA";
+  const nomes = ehSopro ? ["SOPRO"] : ["INJETORA", "INJETORAS", "OTIMIZADOR+VIRTUAL"];
+  const aba = abas.find(s => nomes.includes(normalizar(s.getAttribute("name")))) ??
+    (abas.length === 1 ? abas[0] : undefined);
+
+  if (!aba) throw new Error("A aba " + desejada + " não foi encontrada no arquivo.");
+  const vinculo = aba.getAttributeNS(
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id"
+  );
+  const relacoes = lerXML(arquivos["xl/_rels/workbook.xml.rels"]);
+  const relacao = [...relacoes.getElementsByTagNameNS("*", "Relationship")]
+    .find(r => r.getAttribute("Id") === vinculo && r.getAttribute("Type").endsWith("/worksheet"));
+  if (!relacao || relacao.getAttribute("TargetMode") === "External") {
+    throw new Error("A aba " + desejada + " não pôde ser aberta.");
   }
-  return btoa(texto);
+  const caminho = new URL(relacao.getAttribute("Target"), "https://xlsx.invalid/xl/workbook.xml").pathname.slice(1);
+  return lerXML(arquivos[caminho]);
 }
 
 async function importar(arquivo) {
@@ -887,22 +904,24 @@ async function importar(arquivo) {
     let encontrouCabecalho = false;
     let total = 0;
 
-    for (const {numero, valores} of lerLinhas(arquivos, lerXML(arquivos[ABA]))) {
+    for (const {numero, valores} of lerLinhas(arquivos, localizarAba(arquivos))) {
       const [maquina, op, codigo, descricao, qtd, taxa, status, inicio] = valores;
 
       if (ehCabecalho(valores)) {
         encontrouCabecalho = true;
-        secao = maquinas.indexOf(normalizar(maquina));
+        const nome = normalizar(maquina);
+        const numeroDaSecao = nome.match(/^(?:INJETORA|SOPRO)\s*([1-5])$/)?.[1];
+        if (numeroDaSecao) secao = Number(numeroDaSecao) - 1;
         continue;
       }
 
       if (!encontrouCabecalho || !valores.slice(1).some(Boolean)) continue;
 
-      const m = maquina ? maquinas.indexOf(normalizar(maquina)) : secao;
+      const m = maquina ? maquinas.indexOf(normalizar(maquina).replace(/\s+/g, " ")) : secao;
       const quantidade = Number(qtd.replace(",", "."));
       const pecasHora = Number(taxa.replace(",", "."));
 
-      if (m < 0 || !codigo || !descricao || !qtd ||
+      if (m < 0 || m >= maquinas.length || !codigo || !descricao || !qtd ||
           !Number.isFinite(quantidade) || quantidade < 0 || quantidade > 10000000 ||
           !Number.isFinite(pecasHora) || pecasHora < 0.01) {
         throw new Error(`Confira máquina, código, descrição, quantidade e peças/h na linha ${numero}.`);
@@ -917,7 +936,7 @@ async function importar(arquivo) {
 
       novas[m].itens.push({
         op, codigo, descricao, qtd: quantidade, taxa: pecasHora,
-        status, linhaModelo: numero
+        status: ehSopro && normalizar(status) === "VIRTUAL" ? "" : status
       });
 
       secao = m;
@@ -927,7 +946,7 @@ async function importar(arquivo) {
 
     if (!total) throw new Error("Nenhum produto encontrado no formato do mapa.");
 
-    importacao = {filas: novas, modelo: base64(bytes)};
+    importacao = {filas: novas, modelo: ""};
     $("#contagem").textContent = arquivo.name + " · " +
       novas.map((fila, i) => `${maquinas[i]}: ${fila.itens.length}`).join(" | ");
 
@@ -969,204 +988,146 @@ $("#cancelar").onclick = () => {
   $("#importacao").hidden = true;
 };
 
-function escreverCelula(doc, celula, valor) {
-  celula.replaceChildren();
-  celula.removeAttribute("t");
-  if (valor === "" || valor == null) return;
+const projetoExcel = "https://cpyhnzfoqygcfdbrfqfn.supabase.co";
+const chaveExcel = "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj";
 
-  if (typeof valor === "number") {
-    const numero = doc.createElementNS(NS, "v");
-    numero.textContent = valor;
-    celula.append(numero);
-    return;
-  }
-
-  celula.setAttribute("t", "inlineStr");
-  const conteudo = doc.createElementNS(NS, "is");
-  const texto = doc.createElementNS(NS, "t");
-  texto.setAttributeNS("http://www.w3.org/XML/1998/namespace", "xml:space", "preserve");
-  texto.textContent = String(valor).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
-  conteudo.append(texto);
-  celula.append(conteudo);
+function statusSopro(item) {
+  const situacoes = {em_producao: "Em produção", produzido: "Produzido", adiado: "Adiado"};
+  if (situacoes[item.situacao]) return situacoes[item.situacao];
+  if (item.produzido) return "Produzido";
+  const nome = String(item.status ?? "").trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  return {"em producao": "Em produção", produzido: "Produzido", adiado: "Adiado"}[nome] || "Pendente";
 }
 
-function estilizarProdutos(doc) {
-  const preenchimentos = tags(doc, "fills")[0];
-  const formatos = tags(doc, "cellXfs")[0];
-  const cache = new Map();
-
-  function criarPreenchimento(rgb) {
-    const id = preenchimentos.children.length;
-    const fill = doc.createElementNS(NS, "fill");
-    const padrao = doc.createElementNS(NS, "patternFill");
-    const frente = doc.createElementNS(NS, "fgColor");
-    const fundo = doc.createElementNS(NS, "bgColor");
-
-    padrao.setAttribute("patternType", "solid");
-    frente.setAttribute("rgb", rgb);
-    fundo.setAttribute("indexed", "64");
-    padrao.append(frente, fundo);
-    fill.append(padrao);
-    preenchimentos.append(fill);
-    preenchimentos.setAttribute("count", preenchimentos.children.length);
-
-    return id;
-  }
-
-  const branco = criarPreenchimento("FFFFFFFF");
-  const rosa = criarPreenchimento("FFFF3399");
-
-  return (celula, virtual, data) => {
-    const original = Number(celula.getAttribute("s") || 0);
-    const preenchimento = virtual ? rosa : branco;
-    const chaveEstilo = `${original}:${preenchimento}:${data}`;
-
-    if (!cache.has(chaveEstilo)) {
-      const estilo = formatos.children[original].cloneNode(true);
-      estilo.setAttribute("fillId", preenchimento);
-      estilo.setAttribute("applyFill", "1");
-
-      if (data) {
-        estilo.setAttribute("numFmtId", "22");
-        estilo.setAttribute("applyNumberFormat", "1");
-      }
-
-      cache.set(chaveEstilo, formatos.children.length);
-      formatos.append(estilo);
-      formatos.setAttribute("count", formatos.children.length);
-    }
-
-    celula.setAttribute("s", cache.get(chaveEstilo));
-  };
+async function lerFilasExcel() {
+  const resposta = await fetch(projetoExcel + "/rest/v1/programacao_fabrica?select=filas,filas_sopro", {
+    headers: {apikey: chaveExcel}, cache: "no-store"
+  });
+  if (!resposta.ok) throw new Error("Não foi possível consultar as duas áreas na nuvem.");
+  const [dados] = await resposta.json();
+  return dados ?? {};
 }
 
-function montarExcel() {
-  const modeloSopro = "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";
-  const modeloUsado = modelo || (ehSopro ? modeloSopro : "");
-  if (!modeloUsado) throw new Error("Importe a planilha original primeiro para carregar o layout.");
-  const bytes = Uint8Array.from(atob(modeloUsado), caractere => caractere.charCodeAt(0));
-  const arquivos = abrirXlsx(bytes);
-  const folha = lerXML(arquivos[ABA]);
-  const estilos = lerXML(arquivos[ESTILOS]);
-  const aplicarEstilo = estilizarProdutos(estilos);
-  const origemData = usaData1904(arquivos) ? 24107 : 25569;
+function exportarDuasAbas(dados, incluirApontamentosInjetora) {
+  if (!window.XLSX) throw new Error("A biblioteca do Excel não carregou. Atualize a página.");
+  const XLSX = window.XLSX;
+  const livro = XLSX.utils.book_new();
+  const borda = Object.fromEntries(["top", "right", "bottom", "left"].map(lado => [lado, {style: "thin"}]));
+  const fonte = {name: "Aptos Narrow", sz: 11};
 
-  const referencias = lerLinhas(arquivos, folha);
-  const porNumero = new Map(referencias.map(ref => [ref.numero, ref.linha]));
-  const cabecalhos = referencias.filter(ref => ehCabecalho(ref.valores));
+  for (const sopro of [false, true]) {
+    const nome = sopro ? "SOPRO" : "INJETORA";
+    const filas = (sopro ? dados.filas_sopro : dados.filas) ?? [];
+    const temProducao = !sopro && incluirApontamentosInjetora;
+    const linhas = [[nome]];
+    const cabecalhos = new Set([0]);
+    const produtos = new Map();
+    const data = segundos => Number.isFinite(segundos) ? Math.round(segundos) / 86400 + 25569 : "";
 
-  const exemplo = referencias.find(ref =>
-    !ehCabecalho(ref.valores) &&
-    maquinas.includes(normalizar(ref.valores[0])) &&
-    ref.valores[2]
-  )?.linha;
-
-  if (!cabecalhos.length || !exemplo || !porNumero.has(1)) {
-    throw new Error("O modelo não tem as linhas de referência do mapa.");
-  }
-
-  const saida = [porNumero.get(1).cloneNode(true)];
-
-  filas.forEach((fila, m) => {
-    const modeloCabecalho = cabecalhos.find(ref =>
-      normalizar(ref.valores[0]) === maquinas[m]
-    ) ?? cabecalhos[0];
-
-    const cabecalho = modeloCabecalho.linha.cloneNode(true);
-    escreverCelula(folha, tags(cabecalho, "c")[0], m === 0 ? "MAQUINA" : maquinas[m]);
-    saida.push(cabecalho);
-
-    const agenda = programar(fila);
-
-    fila.itens.forEach((item, i) => {
-      const linha = (porNumero.get(item.linhaModelo) ?? exemplo).cloneNode(true);
-      const status = statusProduto(item);
-
-      const valores = [
-        maquinas[m], formatarOP(item.op), item.codigo, item.descricao,
-        item.qtd, item.taxa, status, agenda[i].inicio, agenda[i].fim
-      ];
-
-      const celulas = new Map(tags(linha, "c").map(c => [c.getAttribute("r")[0], c]));
-
-      valores.forEach((valor, c) => {
-        const letra = String.fromCharCode(65 + c);
-        let celula = celulas.get(letra);
-
-        if (!celula) {
-          celula = folha.createElementNS(NS, "c");
-          celula.setAttribute("r", letra + linha.getAttribute("r"));
-        }
-
-        linha.append(celula);
-        const data = c >= 7;
-        aplicarEstilo(celula, status === "VIRTUAL", data);
-
-        const conteudo = data
-          ? (Number.isFinite(valor) ? Math.round(valor) / DIA + origemData : null)
-          : valor;
-
-        escreverCelula(folha, celula, conteudo);
+    for (let m = 0; m < (sopro ? 4 : 5); m++) {
+      const maquina = nome + " " + (m + 1);
+      cabecalhos.add(linhas.length);
+      linhas.push([
+        m === 0 ? "MAQUINA" : maquina, m === 0 ? "OP" : "N° OP",
+        "CÓDIGO", "DESCRIÇÃO", m === 0 ? "QTD" : "QUANTIDADE", "PEÇAS/H",
+        "STATUS", "INICIO", "FIM", ...(temProducao ? ["PRODUÇÃO"] : [])
+      ]);
+      const fila = filas[m];
+      if (!fila) continue;
+      const agenda = programar(fila, sopro);
+      fila.itens.forEach((item, i) => {
+        const status = sopro ? statusSopro(item) : statusProduto(item, false);
+        produtos.set(linhas.length, {item, rosa: !sopro && status === "VIRTUAL"});
+        linhas.push([
+          maquina, formatarOP(item.op), item.codigo, item.descricao, item.qtd, item.taxa,
+          status, data(agenda[i].inicio), data(agenda[i].fim),
+          ...(temProducao ? [statusSopro({...item, status: ""})] : [])
+        ]);
       });
-
-      saida.push(linha);
-    });
-  });
-
-  saida.forEach((linha, i) => {
-    const numero = i + 1;
-    linha.setAttribute("r", numero);
-
-    tags(linha, "c").forEach(celula => {
-      const endereco = celula.getAttribute("r");
-      celula.setAttribute("r", endereco.replace(/\d+$/, String(numero)));
-    });
-  });
-
-  tags(folha, "sheetData")[0].replaceChildren(...saida);
-  tags(folha, "dimension")[0]?.setAttribute("ref", `A1:I${saida.length}`);
-
-  const serializar = doc => fflate.strToU8(new XMLSerializer().serializeToString(doc));
-  arquivos[ABA] = serializar(folha);
-  arquivos[ESTILOS] = serializar(estilos);
-
-  // Remove a cadeia antiga de fórmulas das linhas substituídas.
-  delete arquivos["xl/calcChain.xml"];
-
-  for (const caminho of ["[Content_Types].xml", "xl/_rels/workbook.xml.rels"]) {
-    if (!arquivos[caminho]) continue;
-    const doc = lerXML(arquivos[caminho]);
-
-    for (const el of [...doc.documentElement.children]) {
-      const parte = el.getAttribute("PartName") || "";
-      const tipo = el.getAttribute("Type") || "";
-      if (parte.endsWith("/calcChain.xml") || tipo.endsWith("/calcChain")) {
-        el.remove();
-      }
     }
 
-    arquivos[caminho] = serializar(doc);
+    const ultimaColuna = temProducao ? 9 : 8;
+    const folha = XLSX.utils.aoa_to_sheet(linhas);
+    folha["!merges"] = [{s: {r: 0, c: 0}, e: {r: 0, c: ultimaColuna}}];
+    folha["!cols"] = [10.855, 19.426, 13, 65.285, 13, 13, 15, 15.711, 18.426, 15]
+      .slice(0, ultimaColuna + 1).map(width => ({width}));
+    for (let r = 0; r < linhas.length; r++) {
+      const cabecalho = cabecalhos.has(r);
+      const produto = produtos.get(r);
+      const cor = cabecalho ? "000000" : produto?.rosa ? "FF3399" : "FFFFFF";
+      for (let c = 0; c <= ultimaColuna; c++) {
+        const pos = XLSX.utils.encode_cell({r, c});
+        const celula = folha[pos] ||= {t: "s", v: ""};
+        celula.s = {
+          font: {...fonte, bold: r === 0, color: {rgb: cabecalho ? "FFFFFF" : "000000"}},
+          fill: {fgColor: {rgb: cor}},
+          border: borda,
+          alignment: {horizontal: c === 3 && !cabecalho ? "left" : "center"}
+        };
+        if (!cabecalho && (c === 7 || c === 8)) celula.z = "dd/mm/yyyy hh:mm";
+        if (c === 6 && produto?.item.observacao) {
+          celula.c = [{a: "Fábrica", t: produto.item.observacao}];
+        }
+      }
+    }
+    XLSX.utils.book_append_sheet(livro, folha, nome);
   }
-
-  return fflate.zipSync(arquivos);
+  return XLSX.write(livro, {bookType: "xlsx", type: "array"});
 }
 
-$("#exportar").onclick = () => {
+const apontamentosExcel = new Map();
+function carregarApontamentos(dados) {
+  for (const fila of [...(dados.filas ?? []), ...(dados.filas_sopro ?? [])]) {
+    for (const item of fila.itens) {
+      if (item.idProducao) apontamentosExcel.set(item.idProducao, {
+        situacao: item.situacao, produzido: item.produzido, observacao: item.observacao
+      });
+    }
+  }
+}
+
+function atualizarStatusVisivel() {
+  for (const celula of document.querySelectorAll("[data-status-produto]")) {
+    const fila = filas.find(fila => fila.itens.some(item => item.idProducao === celula.dataset.statusProduto));
+    const item = fila?.itens.find(item => item.idProducao === celula.dataset.statusProduto);
+    if (item) celula.textContent = statusProduto(item);
+  }
+}
+
+if (ehSopro) lerFilasExcel().then(dados => {
+  carregarApontamentos(dados);
+  atualizarStatusVisivel();
+}).catch(() => {});
+
+$("#exportar").onclick = async () => {
   invalidarDownload();
-
+  const botaoExportar = $("#exportar");
+  botaoExportar.disabled = true;
   try {
-    const bytes = montarExcel();
-    const blob = new Blob([bytes], {
+    const outraChave = ehSopro ? "mapa-producao-html-v2" : "mapa-producao-sopro-v1";
+    let outroLocal;
+    try { outroLocal = JSON.parse(localStorage.getItem(outraChave))?.filas; } catch {}
+    const remoto = await lerFilasExcel().catch(() => ({}));
+    carregarApontamentos(remoto);
+    const ativas = filas.map(fila => ({
+      ...fila,
+      itens: fila.itens.map(item => ({...item, ...apontamentosExcel.get(item.idProducao)}))
+    }));
+    const dados = ehSopro
+      ? {filas: remoto.filas?.length ? remoto.filas : outroLocal, filas_sopro: ativas}
+      : {filas: ativas, filas_sopro: remoto.filas_sopro?.length ? remoto.filas_sopro : outroLocal};
+    const bytes = exportarDuasAbas(dados, false);
+    urlDownload = URL.createObjectURL(new Blob([bytes], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    });
-
-    urlDownload = URL.createObjectURL(blob);
+    }));
     $("#baixar").href = urlDownload;
     $("#download").hidden = false;
     $("#mensagem").textContent = "";
     $("#baixar").focus();
   } catch (erro) {
     $("#mensagem").textContent = "Não foi possível preparar o Excel. " + erro.message;
+  } finally {
+    botaoExportar.disabled = false;
   }
 };
 
