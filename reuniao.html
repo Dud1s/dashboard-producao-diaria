@@ -45,6 +45,11 @@
     .nota p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
     time { color: #62585a; }
     :focus-visible { outline: 2px solid #a91120; outline-offset: 2px; }
+    dialog { width: min(520px, 92vw); border: 1px solid #e7dddd; border-radius: 6px; }
+    dialog::backdrop { background: #0005; }
+    .acoes-nota { margin-bottom: 0; }
+    #campos-edicao { display: grid; gap: 10px; }
+    #erro-gerenciar { color: #a91120; }
   </style>
 </head>
 <body>
@@ -77,6 +82,25 @@
       <button id="mais" type="button" hidden>Carregar mais notas</button>
     </section>
   </div>
+  <dialog id="gerenciar" aria-labelledby="titulo-gerenciar">
+    <h2 id="titulo-gerenciar"></h2>
+    <form id="form-gerenciar">
+      <div id="campos-edicao">
+        <label>Nome do autor
+          <input name="autor" maxlength="80" required>
+        </label>
+        <label>Nota da reunião
+          <textarea name="conteudo" rows="4" maxlength="4000" required></textarea>
+        </label>
+      </div>
+      <p id="aviso-exclusao" hidden>A nota será removida para toda a equipe.</p>
+      <p id="erro-gerenciar" role="alert"></p>
+      <div class="acoes">
+        <button id="confirmar-gerenciar" class="primario" type="submit"></button>
+        <button id="cancelar-gerenciar" type="button">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 <script>
 window.addEventListener("DOMContentLoaded", () => {
@@ -100,6 +124,15 @@ window.addEventListener("DOMContentLoaded", () => {
   let gravando = false;
   let carregadas = 0;
   const ids = new Set();
+  let perfilAtual;
+  let notaAtiva;
+  const dialogo = $("#gerenciar");
+  const gerenciar = $("#form-gerenciar");
+  const erroGerenciar = $("#erro-gerenciar");
+  const confirmarGerenciar = $("#confirmar-gerenciar");
+  const cancelarGerenciar = $("#cancelar-gerenciar");
+  const camposEdicao = $("#campos-edicao");
+  const avisoExclusao = $("#aviso-exclusao");
 
   if (!window.supabase) {
     mensagem.textContent = "O quadro não carregou. Recarregue a página.";
@@ -124,7 +157,7 @@ window.addEventListener("DOMContentLoaded", () => {
     return el;
   }
 
-  function inserirNota(nota, noInicio = false) {
+  function inserirNota(nota, noInicio = false, editavel = false) {
     if (ids.has(nota.id)) return;
     ids.add(nota.id);
     const artigo = document.createElement("article");
@@ -134,7 +167,18 @@ window.addEventListener("DOMContentLoaded", () => {
     hora.dateTime = nota.publicado_em;
     hora.title = "Horário de São Paulo";
     cabecalho.append(elemento("strong", nota.autor), hora);
-    artigo.append(cabecalho, elemento("p", nota.conteudo));
+    const conteudo = elemento("p", nota.conteudo);
+    conteudo.className = "conteudo-nota";
+    artigo.append(cabecalho, conteudo);
+    if (editavel) {
+      const acoes = document.createElement("div");
+      acoes.className = "acoes acoes-nota";
+      acoes.append(
+        botaoNota("Editar", () => abrirAcao(nota, artigo, false)),
+        botaoNota("Excluir", () => abrirAcao(nota, artigo, true))
+      );
+      artigo.append(acoes);
+    }
     if (noInicio) notas.prepend(artigo);
     else notas.append(artigo);
   }
@@ -156,10 +200,17 @@ window.addEventListener("DOMContentLoaded", () => {
         ids.clear();
         notas.replaceChildren();
       }
-      data.forEach(nota => inserirNota(nota));
+      const resultado = perfilAtual === "admin" || !data.length
+        ? {data: perfilAtual === "admin" ? data.map(nota => nota.id) : []}
+        : await cliente.rpc("reuniao_notas_editaveis", {p_ids: data.map(nota => nota.id)});
+      if (versao !== versaoAcesso) return;
+      const editaveis = new Set(resultado.data ?? []);
+      data.forEach(nota => inserirNota(nota, false, editaveis.has(nota.id)));
       carregadas = inicio + data.length;
       $("#mais").hidden = data.length < porPagina;
-      mensagem.textContent = ids.size ? "" : "Ainda não há notas publicadas.";
+      mensagem.textContent = resultado.error
+        ? "As opções de edição estão indisponíveis. Atualize as notas e tente novamente."
+        : ids.size ? "" : "Ainda não há notas publicadas.";
     } catch {
       if (versao === versaoAcesso) mensagem.textContent = "Não foi possível carregar as notas. Tente atualizar.";
     } finally {
@@ -175,7 +226,8 @@ window.addEventListener("DOMContentLoaded", () => {
     return campo.reportValidity();
   }
 
-  for (const campo of [publicar.elements.autor, publicar.elements.conteudo]) {
+  for (const campo of [publicar.elements.autor, publicar.elements.conteudo,
+                        gerenciar.elements.autor, gerenciar.elements.conteudo]) {
     campo.addEventListener("input", () => campo.setCustomValidity(""));
   }
 
@@ -195,7 +247,7 @@ window.addEventListener("DOMContentLoaded", () => {
       }).select(campos).single();
       if (versao !== versaoAcesso) return;
       if (error) throw error;
-      inserirNota(data, true);
+      inserirNota(data, true, true);
       carregadas++;
       conteudo.value = "";
       mensagem.textContent = "Nota publicada.";
@@ -204,6 +256,86 @@ window.addEventListener("DOMContentLoaded", () => {
     } finally {
       if (versao === versaoAcesso) {
         gravando = false;
+        controles();
+      }
+    }
+  });
+
+  function botaoNota(texto, acao, classe) {
+    const botao = elemento("button", texto);
+    botao.type = "button";
+    botao.className = classe || "";
+    botao.onclick = acao;
+    return botao;
+  }
+
+  function abrirAcao(nota, artigo, excluir) {
+    if (!autorizado || lendo || gravando) return;
+    notaAtiva = {nota, artigo, excluir};
+    erroGerenciar.textContent = "";
+    camposEdicao.hidden = excluir;
+    avisoExclusao.hidden = !excluir;
+    $("#titulo-gerenciar").textContent = excluir ? "Excluir nota?" : "Editar nota";
+    confirmarGerenciar.textContent = excluir ? "Excluir nota" : "Salvar alterações";
+    gerenciar.elements.autor.value = nota.autor;
+    gerenciar.elements.conteudo.value = nota.conteudo;
+    for (const campo of [gerenciar.elements.autor, gerenciar.elements.conteudo]) {
+      campo.disabled = excluir;
+      campo.setCustomValidity("");
+    }
+    dialogo.showModal();
+    if (excluir) cancelarGerenciar.focus();
+    else gerenciar.elements.autor.focus();
+  }
+
+  dialogo.addEventListener("cancel", evento => {
+    if (gravando) evento.preventDefault();
+  });
+  dialogo.addEventListener("close", () => { notaAtiva = undefined; });
+  cancelarGerenciar.onclick = () => dialogo.close();
+
+  gerenciar.addEventListener("submit", async evento => {
+    evento.preventDefault();
+    if (!notaAtiva || !autorizado || lendo || gravando) return;
+    const {nota, artigo, excluir} = notaAtiva;
+    const {autor, conteudo} = gerenciar.elements;
+    if (!excluir && (!validar(autor, "Informe o nome do autor.") ||
+        !validar(conteudo, "Digite a nota da reunião."))) return;
+
+    const parametros = {p_id: nota.id};
+    if (!excluir) {
+      parametros.p_autor = autor.value.trim();
+      parametros.p_conteudo = conteudo.value.trim();
+    }
+
+    const versao = versaoAcesso;
+    gravando = true;
+    confirmarGerenciar.disabled = cancelarGerenciar.disabled = true;
+    erroGerenciar.textContent = "";
+    controles();
+
+    try {
+      const {data, error} = await cliente.rpc(excluir ? "reuniao_excluir" : "reuniao_editar", parametros);
+      if (versao !== versaoAcesso) return;
+      if (error) throw error;
+      if (excluir) {
+        artigo.remove();
+        ids.delete(nota.id);
+        carregadas = Math.max(0, carregadas - 1);
+      } else {
+        Object.assign(nota, data);
+        artigo.querySelector("strong").textContent = nota.autor;
+        artigo.querySelector(".conteudo-nota").textContent = nota.conteudo;
+      }
+      dialogo.close();
+      mensagem.textContent = excluir ? "Nota excluída." : "Nota atualizada.";
+      if (excluir) $("#atualizar").focus();
+    } catch (erro) {
+      if (versao === versaoAcesso) erroGerenciar.textContent = erro.message || "Não foi possível salvar a alteração.";
+    } finally {
+      if (versao === versaoAcesso) {
+        gravando = false;
+        confirmarGerenciar.disabled = cancelarGerenciar.disabled = false;
         controles();
       }
     }
@@ -219,6 +351,9 @@ window.addEventListener("DOMContentLoaded", () => {
     usuario = id;
     autorizado = false;
     lendo = gravando = false;
+    perfilAtual = undefined;
+    if (dialogo.open) dialogo.close();
+    confirmarGerenciar.disabled = cancelarGerenciar.disabled = false;
     quadro.hidden = true;
     $("#entrada").hidden = Boolean(id);
     ids.clear();
@@ -242,6 +377,7 @@ window.addEventListener("DOMContentLoaded", () => {
         return;
       }
 
+      perfilAtual = perfil;
       const pagina = perfil === "admin" ? "index.html" : "publico.html";
       $("#injetoras").href = pagina + "?area=injetoras";
       $("#sopro").href = pagina + "?area=sopro";
