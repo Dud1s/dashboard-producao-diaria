@@ -104,12 +104,31 @@
     .abas-area { display: flex; gap: 8px; margin: 12px 0; }
     .abas-area a { padding: 6px 14px; border: 1px solid #a91120; border-radius: 4px; color: #a91120; text-decoration: none; }
     .abas-area a[aria-current="page"] { background: #a91120; color: white; }
+    .login-area { max-width: 400px; margin: 9vh auto 0; padding: 24px; }
+    .login-area form { display: grid; gap: 12px; margin-top: 16px; }
+    .login-area a { color: #a91120; }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 </head>
 
 <body>
-<main>
+<main id="entrada">
+  <section class="painel login-area" aria-labelledby="titulo-entrada">
+    <h1 id="titulo-entrada">Mapa de Produção</h1>
+    <form id="login-nuvem">
+      <label>E-mail
+        <input type="email" name="email" autocomplete="username" required>
+      </label>
+      <label>Senha
+        <input type="password" name="senha" autocomplete="current-password" required>
+      </label>
+      <button type="submit" class="primario" disabled>Entrar</button>
+    </form>
+    <p id="retorno-login" role="status">Verificando sessão…</p>
+    <a id="consulta-publica" href="publico.html">Consultar programação sem login</a>
+  </section>
+</main>
+<main id="mapa-admin" hidden>
   <h1>Mapa de Produção</h1>
   <nav class="abas-area" aria-label="Áreas de produção">
     <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
@@ -1131,7 +1150,6 @@ $("#exportar").onclick = async () => {
   }
 };
 
-renderizar();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
@@ -1142,15 +1160,6 @@ renderizar();
   painel.className = "painel";
   painel.innerHTML = `
     <h2>Programação na nuvem</h2>
-    <form id="login-nuvem" class="acoes">
-      <label>E-mail
-        <input type="email" name="email" autocomplete="username" required>
-      </label>
-      <label>Senha
-        <input type="password" name="senha" autocomplete="current-password" required>
-      </label>
-      <button type="submit" class="primario">Entrar</button>
-    </form>
     <div class="acoes" id="acoes-nuvem" hidden>
       <button type="button" class="primario" id="salvar-nuvem">Salvar na nuvem</button>
       <button type="button" id="carregar-nuvem">Carregar da nuvem</button>
@@ -1160,7 +1169,13 @@ renderizar();
   `;
   document.querySelector("#cadastro").before(painel);
 
-  const login = painel.querySelector("#login-nuvem");
+  const entrada = document.querySelector("#entrada");
+  const editor = document.querySelector("#mapa-admin");
+  const login = entrada.querySelector("#login-nuvem");
+  const retornoLogin = entrada.querySelector("#retorno-login");
+  const consulta = new URL("publico.html", location.href);
+  if (ehSopro) consulta.searchParams.set("area", "sopro");
+  entrada.querySelector("#consulta-publica").href = consulta.href;
   const acoes = painel.querySelector("#acoes-nuvem");
   const mensagem = painel.querySelector("#mensagem-nuvem");
   const botaoSalvar = painel.querySelector("#salvar-nuvem");
@@ -1169,7 +1184,7 @@ renderizar();
   const botaoEntrar = login.querySelector("button");
 
   if (!window.supabase) {
-    mensagem.textContent = "A biblioteca da nuvem não carregou. Recarregue a página.";
+    retornoLogin.textContent = "O login não carregou. Recarregue a página.";
     botaoEntrar.disabled = true;
     return;
   }
@@ -1208,7 +1223,6 @@ renderizar();
   }
 
   function atualizarControles() {
-    login.hidden = Boolean(sessao);
     acoes.hidden = !sessao;
     botaoSalvar.disabled = sincronizando || revisao === undefined;
     botaoCarregar.disabled = sincronizando;
@@ -1359,6 +1373,53 @@ renderizar();
     }
   }
 
+  function exibirEntrada(texto) {
+    sessao = undefined;
+    revisao = undefined;
+    estadoRemoto = undefined;
+    automatico = false;
+    pendente = false;
+    clearTimeout(temporizador);
+    editor.hidden = true;
+    entrada.hidden = false;
+    retornoLogin.textContent = texto;
+    atualizarControles();
+  }
+
+  async function abrirPerfil(novaSessao) {
+    if (!novaSessao) {
+      exibirEntrada("");
+      return;
+    }
+
+    const {data: perfil, error} = await cliente.rpc("mapa_perfil");
+    if (error) throw new Error("Não foi possível verificar o perfil. Tente novamente.");
+    if (perfil === "operacao") {
+      retornoLogin.textContent = "Abrindo a página de apontamentos…";
+      location.replace(consulta.href);
+      return;
+    }
+
+    if (perfil !== "admin") {
+      await cliente.auth.signOut({scope: "local"});
+      exibirEntrada("Esta conta ainda não foi autorizada a usar o mapa.");
+      return;
+    }
+
+    sessao = novaSessao;
+    entrada.hidden = true;
+    editor.hidden = false;
+    atualizarControles();
+    renderizar();
+    await carregarDaNuvem(true);
+  }
+
+  cliente.auth.onAuthStateChange((evento, novaSessao) => {
+    if (sessao && (evento === "SIGNED_OUT" || novaSessao?.user.id !== sessao.user.id)) {
+      exibirEntrada("Sessão encerrada. Entre novamente.");
+    }
+  });
+
   login.onsubmit = async evento => {
     evento.preventDefault();
     const campos = new FormData(login);
@@ -1371,11 +1432,10 @@ renderizar();
       });
       if (error) throw error;
 
-      sessao = data.session;
       login.reset();
-      await carregarDaNuvem(true);
+      await abrirPerfil(data.session);
     } catch (erro) {
-      mensagem.textContent = "Não foi possível entrar. " + erro.message;
+      retornoLogin.textContent = "Não foi possível entrar. " + erro.message;
     } finally {
       botaoEntrar.disabled = false;
       atualizarControles();
@@ -1394,29 +1454,24 @@ renderizar();
     if (pendente && revisao !== undefined) await salvarNaNuvem();
     if (pendente) return;
 
-    const {error} = await cliente.auth.signOut();
+    const {error} = await cliente.auth.signOut({scope: "local"});
     if (error) {
       mensagem.textContent = "Não foi possível sair. " + error.message;
       return;
     }
 
-    sessao = undefined;
-    revisao = undefined;
-    automatico = false;
-    atualizarControles();
-    mensagem.textContent = "Sessão encerrada.";
+    exibirEntrada("Sessão encerrada.");
+    login.elements.email.focus();
   };
 
   botaoEntrar.disabled = true;
   cliente.auth.getSession()
     .then(async ({data, error}) => {
       if (error) throw error;
-      sessao = data.session;
-      atualizarControles();
-      if (sessao) await carregarDaNuvem(true);
+      await abrirPerfil(data.session);
     })
     .catch(erro => {
-      mensagem.textContent = "Não foi possível recuperar a sessão. " + erro.message;
+      retornoLogin.textContent = "Não foi possível recuperar a sessão. " + erro.message;
     })
     .finally(() => {
       botaoEntrar.disabled = false;
