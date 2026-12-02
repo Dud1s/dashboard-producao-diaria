@@ -1203,6 +1203,16 @@ renderizar();
     if (!sessao || sincronizando || revisao === undefined) return;
 
     const user_id = sessao.user.id;
+    let atribuiuIds = false;
+    for (const fila of filas) {
+      for (const item of fila.itens) {
+        if (!item.idProducao) {
+          item.idProducao = crypto.randomUUID();
+          atribuiuIds = true;
+        }
+      }
+    }
+    if (atribuiuIds) salvarNoNavegador();
     const estado = JSON.parse(JSON.stringify(dadosLocais()));
     const proxima = (revisao ?? 0) + 1;
 
