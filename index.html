@@ -90,6 +90,17 @@
     dialog::backdrop { background: #0005; }
     #opcoes { max-height: 220px; overflow: auto; margin: 8px 0; }
     .opcao { display: flex; align-items: start; gap: 8px; margin: 4px 0; }
+      .transferencia { display: inline-flex; align-items: center; gap: 5px; margin-right: 7px; }
+    .alca-produto { padding: 3px 7px; border: 1px solid #a99ca0; border-radius: 4px; cursor: grab; }
+    .alca-produto:active { cursor: grabbing; }
+    .destinos-maquinas {
+      position: fixed; inset: auto 12px 12px; z-index: 10;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 10px; border: 1px solid #a91120; border-radius: 6px; background: white;
+      box-shadow: 0 3px 12px #241f202e;
+    }
+    .alvo-maquina { padding: 8px; border: 1px dashed #a91120; border-radius: 4px; color: #a91120; }
+    .sobre-destino { background: #fff1f3; outline: 2px solid #a91120; }
   </style>
 </head>
 
@@ -136,6 +147,9 @@
   </div>
 
   <div id="mapa"></div>
+  <div id="destinos-maquinas" class="destinos-maquinas" hidden>
+    <strong>Solte na injetora de destino</strong>
+  </div>
 
   <dialog id="filtro">
     <strong id="titulo-filtro"></strong>
@@ -410,7 +424,84 @@ function abrirFiltro(m, coluna, valores, atualizar) {
   busca.focus();
 }
 
+const barraDestino = $("#destinos-maquinas");
+let arraste;
+
+function encerrarArraste() {
+  arraste = undefined;
+  barraDestino.hidden = true;
+  document.querySelectorAll(".sobre-destino").forEach(alvo => {
+    alvo.classList.remove("sobre-destino");
+  });
+}
+
+function moverProduto(origem, destino, item) {
+  if (origem === destino || !filas[destino]) return;
+  const i = filas[origem].itens.indexOf(item);
+  if (i < 0) return;
+
+  filas[origem].itens.splice(i, 1);
+  filas[destino].itens.push(item);
+  encerrarArraste();
+  $("#mensagem").textContent = "Produto movido para o fim da fila da " + maquinas[destino] + ".";
+  salvar();
+  renderizar();
+}
+
+function aceitarProduto(alvo, destino) {
+  alvo.addEventListener("dragover", evento => {
+    if (!arraste || arraste.origem === destino) return;
+    evento.preventDefault();
+    evento.dataTransfer.dropEffect = "move";
+    alvo.classList.add("sobre-destino");
+  });
+  alvo.addEventListener("dragleave", evento => {
+    if (!alvo.contains(evento.relatedTarget)) alvo.classList.remove("sobre-destino");
+  });
+  alvo.addEventListener("drop", evento => {
+    if (!arraste || arraste.origem === destino) return;
+    evento.preventDefault();
+    const {origem, item} = arraste;
+    moverProduto(origem, destino, item);
+  });
+}
+
+const alvosMaquinas = maquinas.map((nome, i) => {
+  const alvo = elemento("span", barraDestino, nome, "alvo-maquina");
+  aceitarProduto(alvo, i);
+  return alvo;
+});
+
+function adicionarTransferencia(acoes, origem, item) {
+  const controle = elemento("span", acoes, "", "transferencia");
+  const alca = elemento("span", controle, "⠿", "alca-produto");
+  alca.draggable = true;
+  alca.title = "Arraste este produto para outra injetora";
+  alca.setAttribute("aria-hidden", "true");
+
+  alca.addEventListener("dragstart", evento => {
+    arraste = {origem, item};
+    evento.dataTransfer.effectAllowed = "move";
+    evento.dataTransfer.setData("application/x-mapa-produto", "produto");
+    alvosMaquinas.forEach((alvo, i) => { alvo.hidden = i === origem; });
+    barraDestino.hidden = false;
+  });
+  alca.addEventListener("dragend", encerrarArraste);
+
+  const destino = elemento("select", controle);
+  destino.setAttribute("aria-label", "Mover " + item.descricao + " para outra máquina");
+  const inicial = elemento("option", destino, "Mover para…");
+  inicial.value = "";
+  maquinas.forEach((nome, i) => {
+    if (i !== origem) elemento("option", destino, nome).value = i;
+  });
+  destino.onchange = () => {
+    if (destino.value !== "") moverProduto(origem, Number(destino.value), item);
+  };
+}
+
 function renderizar() {
+  encerrarArraste();
   const mapa = $("#mapa");
   mapa.replaceChildren();
 
@@ -418,6 +509,7 @@ function renderizar() {
     const secao = elemento("section", mapa);
     const cabecalho = elemento("div", secao, "", "cabecalho");
     elemento("h2", cabecalho, maquinas[m]);
+    aceitarProduto(cabecalho, m);
 
     const rotuloInicio = elemento("label", cabecalho, "Início da produção");
     const inicioMaquina = elemento("input", rotuloInicio);
@@ -558,6 +650,7 @@ function renderizar() {
       };
 
       const acoes = elemento("td", linha, "", "botoes-linha");
+      adicionarTransferencia(acoes, m, item);
       const virtual = botao(acoes, "Virtual", () => {
         item.virtual = statusProduto(item) !== "VIRTUAL";
         salvar();
