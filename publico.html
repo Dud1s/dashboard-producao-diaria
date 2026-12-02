@@ -62,6 +62,7 @@
   <nav class="abas-area" aria-label="Áreas de produção">
     <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
     <a href="?area=sopro" id="aba-sopro">Sopro</a>
+    <a href="reuniao.html" id="aba-reuniao" hidden>Reunião</a>
   </nav>
   <p>Consulta da programação salva na nuvem.</p>
   <div class="acoes">
@@ -305,6 +306,7 @@ let consultando = false;
 const ocupados = new Set();
 const acesso = document.querySelector("#acesso");
 const abrirEdicao = document.querySelector("#abrir-edicao");
+const abaReuniao = document.querySelector("#aba-reuniao");
 const urlLogin = new URL("index.html", location.href);
 if (ehSopro) urlLogin.searchParams.set("area", "sopro");
 acesso.href = abrirEdicao.href = urlLogin.href;
@@ -336,6 +338,7 @@ async function verificarAcesso(sessao) {
   autorizado = false;
   acesso.hidden = Boolean(sessao);
   abrirEdicao.hidden = true;
+  abaReuniao.hidden = true;
   document.querySelector("#sair").hidden = !sessao;
   if (!sessao) {
     mensagemAcesso.textContent = "Entre para registrar produção e observações.";
@@ -346,6 +349,7 @@ async function verificarAcesso(sessao) {
   const {data, error} = await cliente.rpc("mapa_perfil");
   if (atual !== versaoSessao) return;
   autorizado = !error && (data === "admin" || data === "operacao");
+  abaReuniao.hidden = !autorizado;
   abrirEdicao.hidden = error || data !== "admin";
   mensagemAcesso.textContent = autorizado ? "Acesso de apontamento ativo." :
     "Esta conta tem acesso à consulta. Peça à responsável para liberar os apontamentos.";
