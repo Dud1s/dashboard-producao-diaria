@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reunião — Mapa de Produção</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <style>
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      border-top: 6px solid #a91120;
+      background: white;
+      color: #241f20;
+      font: 15px/1.5 system-ui, sans-serif;
+    }
+    main { max-width: 1000px; margin: auto; padding: 24px; }
+    h1, h2 { margin: 0; }
+    h2 { font-size: 20px; }
+    nav, .acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+    a, button {
+      border: 1px solid #a91120;
+      border-radius: 4px;
+      padding: 6px 14px;
+      background: white;
+      color: #a91120;
+      text-decoration: none;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.primario, nav [aria-current="page"] { background: #a91120; color: white; }
+    button:disabled { opacity: .5; cursor: wait; }
+    .painel { padding: 16px; border: 1px solid #e7dddd; border-radius: 5px; margin: 16px 0; }
+    form { display: grid; gap: 12px; margin-top: 12px; }
+    label { display: grid; gap: 4px; }
+    input, textarea {
+      max-width: 100%; color: inherit; background: white; font: inherit;
+      border: 1px solid #aa9da0; border-radius: 4px; padding: 8px;
+    }
+    input { width: 340px; }
+    textarea { width: 100%; resize: vertical; }
+    .nota header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; }
+    .nota strong { overflow-wrap: anywhere; }
+    .nota p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
+    time { color: #62585a; }
+    :focus-visible { outline: 2px solid #a91120; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Reunião</h1>
+  <div id="entrada" class="acoes" hidden><a href="index.html">Entrar no Mapa de Produção</a></div>
+  <p id="mensagem" role="status">Verificando acesso…</p>
+  <div id="quadro" hidden>
+    <nav aria-label="Áreas do mapa">
+      <a id="injetoras" href="index.html?area=injetoras">Injetoras</a>
+      <a id="sopro" href="index.html?area=sopro">Sopro</a>
+      <a href="reuniao.html" aria-current="page">Reunião</a>
+    </nav>
+    <section class="painel" aria-labelledby="titulo-publicar">
+      <h2 id="titulo-publicar">Publicar nota</h2>
+      <form id="publicar">
+        <label>Nome do autor
+          <input name="autor" autocomplete="name" maxlength="80" required>
+        </label>
+        <label>Nota da reunião
+          <textarea name="conteudo" rows="4" maxlength="4000" required></textarea>
+        </label>
+        <div><button class="primario" type="submit">Publicar nota</button></div>
+      </form>
+    </section>
+    <section aria-labelledby="titulo-notas">
+      <h2 id="titulo-notas">Quadro de avisos</h2>
+      <div class="acoes"><button id="atualizar" type="button">Atualizar notas</button></div>
+      <div id="notas"></div>
+      <button id="mais" type="button" hidden>Carregar mais notas</button>
+    </section>
+  </div>
+</main>
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+  "use strict";
+
+  const $ = seletor => document.querySelector(seletor);
+  const mensagem = $("#mensagem");
+  const quadro = $("#quadro");
+  const notas = $("#notas");
+  const publicar = $("#publicar");
+  const botaoPublicar = publicar.querySelector("button");
+  const campos = "id, autor, conteudo, publicado_em";
+  const porPagina = 40;
+  const formatoData = new Intl.DateTimeFormat("pt-BR", {
+    dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo"
+  });
+  let usuario;
+  let versaoAcesso = 0;
+  let autorizado = false;
+  let lendo = false;
+  let gravando = false;
+  let carregadas = 0;
+  const ids = new Set();
+
+  if (!window.supabase) {
+    mensagem.textContent = "O quadro não carregou. Recarregue a página.";
+    return;
+  }
+
+  const cliente = window.supabase.createClient(
+    "https://cpyhnzfoqygcfdbrfqfn.supabase.co",
+    "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj"
+  );
+  const tabela = () => cliente.from("reuniao_notas");
+
+  function controles() {
+    botaoPublicar.disabled = !autorizado || gravando || lendo;
+    $("#atualizar").disabled = !autorizado || gravando || lendo;
+    $("#mais").disabled = $("#atualizar").disabled;
+  }
+
+  function elemento(tag, texto) {
+    const el = document.createElement(tag);
+    el.textContent = texto;
+    return el;
+  }
+
+  function inserirNota(nota, noInicio = false) {
+    if (ids.has(nota.id)) return;
+    ids.add(nota.id);
+    const artigo = document.createElement("article");
+    artigo.className = "painel nota";
+    const cabecalho = document.createElement("header");
+    const hora = elemento("time", formatoData.format(new Date(nota.publicado_em)));
+    hora.dateTime = nota.publicado_em;
+    hora.title = "Horário de São Paulo";
+    cabecalho.append(elemento("strong", nota.autor), hora);
+    artigo.append(cabecalho, elemento("p", nota.conteudo));
+    if (noInicio) notas.prepend(artigo);
+    else notas.append(artigo);
+  }
+
+  async function carregarNotas(reiniciar) {
+    if (!autorizado || lendo || gravando) return;
+    const versao = versaoAcesso;
+    const inicio = reiniciar ? 0 : carregadas;
+    lendo = true;
+    controles();
+    mensagem.textContent = "Carregando notas…";
+    try {
+      const {data, error} = await tabela().select(campos)
+        .order("publicado_em", {ascending: false}).order("id", {ascending: false})
+        .range(inicio, inicio + porPagina - 1);
+      if (versao !== versaoAcesso) return;
+      if (error) throw error;
+      if (reiniciar) {
+        ids.clear();
+        notas.replaceChildren();
+      }
+      data.forEach(nota => inserirNota(nota));
+      carregadas = inicio + data.length;
+      $("#mais").hidden = data.length < porPagina;
+      mensagem.textContent = ids.size ? "" : "Ainda não há notas publicadas.";
+    } catch {
+      if (versao === versaoAcesso) mensagem.textContent = "Não foi possível carregar as notas. Tente atualizar.";
+    } finally {
+      if (versao === versaoAcesso) {
+        lendo = false;
+        controles();
+      }
+    }
+  }
+
+  function validar(campo, texto) {
+    campo.setCustomValidity(campo.value.trim() ? "" : texto);
+    return campo.reportValidity();
+  }
+
+  for (const campo of [publicar.elements.autor, publicar.elements.conteudo]) {
+    campo.addEventListener("input", () => campo.setCustomValidity(""));
+  }
+
+  publicar.addEventListener("submit", async evento => {
+    evento.preventDefault();
+    if (!autorizado || gravando || lendo) return;
+    const {autor, conteudo} = publicar.elements;
+    if (!validar(autor, "Informe o nome do autor.") ||
+        !validar(conteudo, "Digite a nota da reunião.")) return;
+
+    const versao = versaoAcesso;
+    gravando = true;
+    controles();
+    try {
+      const {data, error} = await tabela().insert({
+        autor: autor.value.trim(), conteudo: conteudo.value.trim()
+      }).select(campos).single();
+      if (versao !== versaoAcesso) return;
+      if (error) throw error;
+      inserirNota(data, true);
+      carregadas++;
+      conteudo.value = "";
+      mensagem.textContent = "Nota publicada.";
+    } catch {
+      if (versao === versaoAcesso) mensagem.textContent = "Não foi possível publicar. Sua nota continua no campo para tentar de novo.";
+    } finally {
+      if (versao === versaoAcesso) {
+        gravando = false;
+        controles();
+      }
+    }
+  });
+
+  $("#atualizar").onclick = () => carregarNotas(true);
+  $("#mais").onclick = () => carregarNotas(false);
+
+  async function verificarAcesso(sessao) {
+    const id = sessao?.user.id;
+    if (autorizado && id === usuario) return;
+    const versao = ++versaoAcesso;
+    usuario = id;
+    autorizado = false;
+    lendo = gravando = false;
+    quadro.hidden = true;
+    $("#entrada").hidden = Boolean(id);
+    ids.clear();
+    carregadas = 0;
+    notas.replaceChildren();
+    publicar.reset();
+
+    if (!id) {
+      mensagem.textContent = "Entre com sua conta para acessar o quadro de reunião.";
+      return;
+    }
+
+    mensagem.textContent = "Verificando acesso…";
+    try {
+      const {data: perfil, error} = await cliente.rpc("mapa_perfil");
+      if (versao !== versaoAcesso) return;
+      if (error) throw error;
+      autorizado = perfil === "admin" || perfil === "operacao";
+      if (!autorizado) {
+        mensagem.textContent = "Esta conta não tem acesso ao quadro de reunião.";
+        return;
+      }
+
+      const pagina = perfil === "admin" ? "index.html" : "publico.html";
+      $("#injetoras").href = pagina + "?area=injetoras";
+      $("#sopro").href = pagina + "?area=sopro";
+      quadro.hidden = false;
+      await carregarNotas(true);
+    } catch {
+      if (versao === versaoAcesso) mensagem.textContent = "Não foi possível verificar seu acesso. Recarregue a página.";
+    }
+  }
+
+  cliente.auth.onAuthStateChange((evento, sessao) => {
+    if (["INITIAL_SESSION", "SIGNED_IN", "SIGNED_OUT", "TOKEN_REFRESHED"].includes(evento)) {
+      setTimeout(() => verificarAcesso(sessao), 0);
+    }
+  });
+});
+</script>
+</body>
+</html>
