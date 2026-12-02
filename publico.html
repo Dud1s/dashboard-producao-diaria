@@ -440,10 +440,8 @@ function botoesDaFabrica(linha, item) {
     seletor.dataset.valor = situacao;
     seletor.setAttribute("aria-label", "Status de produção — " + item.descricao);
     for (const [valor, rotulo] of rotulosSituacao) {
-      if (valor === "pendente" && situacao !== valor) continue;
       const opcao = elemento("option", seletor, rotulo);
       opcao.value = valor;
-      opcao.disabled = valor === "pendente";
     }
     seletor.value = situacao;
     seletor.onchange = async () => {
@@ -470,7 +468,7 @@ function botoesDaFabrica(linha, item) {
 }
 
 function statusSopro(item) {
-  const situacoes = {em_producao: "Em produção", produzido: "Produzido", adiado: "Adiado"};
+  const situacoes = {pendente: "Pendente", em_producao: "Em produção", produzido: "Produzido", adiado: "Adiado"};
   if (situacoes[item.situacao]) return situacoes[item.situacao];
   if (item.produzido) return "Produzido";
   const nome = String(item.status ?? "").trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
