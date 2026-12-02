@@ -105,15 +105,14 @@ const nomeMaquina = i => (ehSopro ? "SOPRO " : "INJETORA ") + (i + 1);
 document.querySelector("#aba-" + areaAtual).setAttribute("aria-current", "page");
 document.title += " — " + nomeArea;
 const campoFilas = ehSopro ? "filas_sopro" : "filas";
-const url = projeto + "/rest/v1/programacao_fabrica?select=" + campoFilas;
-if (ehSopro) document.querySelector("#baixar").download = "programacao-sopro.xlsx";
+let dadosDasAbas = {};
+const url = projeto + "/rest/v1/programacao_fabrica?select=filas,filas_sopro";
+document.querySelector("#baixar").download = "MAPA DE PRODUÇÃO.xlsx";
 const chavePublica = "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj";
 const DIA = 86400;
-const TURNOS = ehSopro ? [[360, 1320]] : [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
-const TRABALHO_SEMANAL = 6 * TURNOS.reduce((total, [inicio, fim]) => total + fim - inicio, 0) * 60;
 const colunas = [
   "Máquina", "Posição", "OP", "Código", "Descrição", "Qtd.",
-  "Peças/h", "Status", "Início", "Fim", "Produção", "Observação"
+  "Peças/h", ehSopro ? "Status de produção" : "Status", "Início", "Fim", ...(!ehSopro ? ["Produção"] : []), "Observação"
 ];
 
 const mapa = document.querySelector("#mapa");
@@ -143,12 +142,12 @@ function mostrarData(segundos) {
   return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)} ${iso.slice(11, 16)}`;
 }
 
-function janela(instante) {
+function janela(instante, janelas) {
   let base = Math.floor(instante / DIA) * DIA;
 
   while (true) {
     if (new Date(base * 1000).getUTCDay() !== 0) {
-      for (const [inicio, fim] of TURNOS) {
+      for (const [inicio, fim] of janelas) {
         const termino = base + fim * 60;
         if (instante < termino) {
           return [Math.max(instante, base + inicio * 60), termino];
@@ -159,24 +158,26 @@ function janela(instante) {
   }
 }
 
-function somarTrabalho(instante, segundos) {
+function somarTrabalho(instante, segundos, janelas, segundosSemana) {
   while (true) {
-    const [inicio, fim] = janela(instante);
+    const [inicio, fim] = janela(instante, janelas);
     const disponivel = fim - inicio;
     if (segundos <= disponivel) return inicio + segundos;
 
     segundos -= disponivel;
     instante = fim;
 
-    if (fim % DIA === 22 * 3600 && segundos > TRABALHO_SEMANAL) {
-      const semanas = Math.ceil(segundos / TRABALHO_SEMANAL) - 1;
+    if (fim % DIA === 22 * 3600 && segundos > segundosSemana) {
+      const semanas = Math.ceil(segundos / segundosSemana) - 1;
       instante += semanas * 7 * DIA;
-      segundos -= semanas * TRABALHO_SEMANAL;
+      segundos -= semanas * segundosSemana;
     }
   }
 }
 
-function programar(fila) {
+function programar(fila, sopro = ehSopro) {
+  const janelas = sopro ? [[360, 1320]] : [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
+  const segundosSemana = 6 * janelas.reduce((total, [a, b]) => total + b - a, 0) * 60;
   let cursor = Date.parse((fila.inicio || "") + "Z") / 1000;
   let opAnterior = "";
 
@@ -189,13 +190,13 @@ function programar(fila) {
 
     if (!Number.isFinite(cursor)) return {};
 
-    const inicio = janela(cursor)[0];
+    const inicio = janela(cursor, janelas)[0];
     const op = formatarOP(item.op);
-    const setup = op && op === opAnterior ? 0 : (ehSopro ? 3600 : 1800);
+    const setup = op && op === opAnterior ? 0 : (sopro ? 3600 : 1800);
     const producao = item.qtd / item.taxa * 3600 * 1.15;
     if (!Number.isFinite(producao) || producao < 0) return {};
 
-    cursor = somarTrabalho(inicio, setup + producao);
+    cursor = somarTrabalho(inicio, setup + producao, janelas, segundosSemana);
     opAnterior = op;
     return {inicio, fim: cursor};
   });
@@ -234,17 +235,18 @@ function renderizar(filas) {
       const linha = corpo.insertRow();
       const status = statusProduto(item);
       if (situacaoProduto(item) === "produzido") linha.className = "linha-produzida";
-      else if (status === "VIRTUAL") linha.className = "virtual";
+      else if (!ehSopro && status === "VIRTUAL") linha.className = "virtual";
 
       const valores = [
         nome, i + 1, formatarOP(item.op), item.codigo, item.descricao,
-        item.qtd, item.taxa, status, mostrarData(agenda[i].inicio), mostrarData(agenda[i].fim)
+        item.qtd, item.taxa, ...(!ehSopro ? [status] : []), mostrarData(agenda[i].inicio), mostrarData(agenda[i].fim)
       ];
 
       valores.forEach(valor => {
         elemento("td", linha, valor === "" || valor == null ? "—" : String(valor));
       });
-      botoesDaFabrica(linha, item);
+      const producao = botoesDaFabrica(linha, item);
+      if (ehSopro) linha.insertBefore(producao, linha.cells[7]);
     });
   });
 }
@@ -265,7 +267,8 @@ async function carregar() {
     if (!resposta.ok) throw new Error("A consulta pública ainda não está disponível.");
 
     const dados = await resposta.json();
-    const filasPublicadas = dados[0]?.[campoFilas];
+    dadosDasAbas = dados[0] ?? {};
+    const filasPublicadas = dadosDasAbas[campoFilas];
     const filas = ehSopro && !filasPublicadas?.length
       ? Array.from({length: 4}, () => ({inicio: "", itens: []}))
       : filasPublicadas;
@@ -280,7 +283,8 @@ async function carregar() {
     }
 
     filasAtuais = filas;
-    exportar.disabled = !filas.some(fila => fila.itens.length);
+    exportar.disabled = ![...(dadosDasAbas.filas ?? []), ...(dadosDasAbas.filas_sopro ?? [])]
+      .some(fila => fila.itens.length);
     invalidarExcel();
     renderizar(filas);
     if (ehSopro && !filas.some(fila => fila.itens.length)) {
@@ -431,6 +435,10 @@ const rotulosSituacao = new Map([
 ]);
 
 function situacaoProduto(item) {
+  if (ehSopro) {
+    const status = statusSopro(item);
+    return [...rotulosSituacao].find(([, rotulo]) => rotulo === status)?.[0] ?? "pendente";
+  }
   return rotulosSituacao.has(item.situacao) ? item.situacao :
     item.produzido ? "produzido" : "pendente";
 }
@@ -471,57 +479,88 @@ function botoesDaFabrica(linha, item) {
   } else {
     notas.textContent = "—";
   }
+  return celula;
 }
 
-function gerarExcel() {
+function statusSopro(item) {
+  const situacoes = {em_producao: "Em produção", produzido: "Produzido", adiado: "Adiado"};
+  if (situacoes[item.situacao]) return situacoes[item.situacao];
+  if (item.produzido) return "Produzido";
+  const nome = String(item.status ?? "").trim().normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+  return {"em producao": "Em produção", produzido: "Produzido", adiado: "Adiado"}[nome] || "Pendente";
+}
+
+function exportarDuasAbas(dados, incluirApontamentosInjetora) {
+  if (!window.XLSX) throw new Error("A biblioteca do Excel não carregou. Atualize a página.");
   const XLSX = window.XLSX;
-  if (!XLSX) throw new Error("A biblioteca de Excel não carregou. Recarregue a página.");
-  const dados = [colunas];
-  const notas = [];
-  const dataExcel = valor => Number.isFinite(valor) ? Math.round(valor) / DIA + 25569 : null;
-
-  filasAtuais.forEach((fila, m) => {
-    const agenda = programar(fila);
-    fila.itens.forEach((item, i) => {
-      notas.push({linha: dados.length, item});
-      dados.push([
-        nomeMaquina(m), i + 1, formatarOP(item.op), item.codigo,
-        item.descricao, item.qtd, item.taxa, statusProduto(item),
-        dataExcel(agenda[i].inicio), dataExcel(agenda[i].fim),
-        rotulosSituacao.get(situacaoProduto(item)), item.observacao ? "Ver nota" : ""
-      ]);
-    });
-  });
-
-  const folha = XLSX.utils.aoa_to_sheet(dados);
-  folha["!cols"] = [15, 8, 16, 14, 52, 12, 12, 13, 21, 21, 15, 16].map(wch => ({wch}));
-  folha["!autofilter"] = {ref: folha["!ref"]};
-  for (let c = 0; c < colunas.length; c++) {
-    folha[XLSX.utils.encode_cell({r: 0, c})].s = {
-      fill: {fgColor: {rgb: "A91120"}}, font: {bold: true, color: {rgb: "FFFFFF"}}
-    };
-  }
-
-  for (const {linha, item} of notas) {
-    const fundo = statusProduto(item) === "VIRTUAL" ? "FF3399" : "FFFFFF";
-    for (let c = 0; c < colunas.length; c++) {
-      const ref = XLSX.utils.encode_cell({r: linha, c});
-      const celula = folha[ref] ||= {t: "s", v: ""};
-      celula.s = {fill: {fgColor: {rgb: fundo}}};
-      if (c === 8 || c === 9) celula.z = "dd/mm/yyyy hh:mm";
-      if (c === 11 && item.observacao) celula.c = [{a: "Fábrica", t: item.observacao}];
-    }
-  }
-
   const livro = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(livro, folha, "Programação");
+  const borda = Object.fromEntries(["top", "right", "bottom", "left"].map(lado => [lado, {style: "thin"}]));
+  const fonte = {name: "Aptos Narrow", sz: 11};
+
+  for (const sopro of [false, true]) {
+    const nome = sopro ? "SOPRO" : "INJETORA";
+    const filas = (sopro ? dados.filas_sopro : dados.filas) ?? [];
+    const temProducao = !sopro && incluirApontamentosInjetora;
+    const linhas = [[nome]];
+    const cabecalhos = new Set([0]);
+    const produtos = new Map();
+    const data = segundos => Number.isFinite(segundos) ? Math.round(segundos) / 86400 + 25569 : "";
+
+    for (let m = 0; m < (sopro ? 4 : 5); m++) {
+      const maquina = nome + " " + (m + 1);
+      cabecalhos.add(linhas.length);
+      linhas.push([
+        m === 0 ? "MAQUINA" : maquina, m === 0 ? "OP" : "N° OP",
+        "CÓDIGO", "DESCRIÇÃO", m === 0 ? "QTD" : "QUANTIDADE", "PEÇAS/H",
+        "STATUS", "INICIO", "FIM", ...(temProducao ? ["PRODUÇÃO"] : [])
+      ]);
+      const fila = filas[m];
+      if (!fila) continue;
+      const agenda = programar(fila, sopro);
+      fila.itens.forEach((item, i) => {
+        const status = sopro ? statusSopro(item) : statusProduto(item);
+        produtos.set(linhas.length, {item, rosa: !sopro && status === "VIRTUAL"});
+        linhas.push([
+          maquina, formatarOP(item.op), item.codigo, item.descricao, item.qtd, item.taxa,
+          status, data(agenda[i].inicio), data(agenda[i].fim),
+          ...(temProducao ? [statusSopro({...item, status: ""})] : [])
+        ]);
+      });
+    }
+
+    const ultimaColuna = temProducao ? 9 : 8;
+    const folha = XLSX.utils.aoa_to_sheet(linhas);
+    folha["!merges"] = [{s: {r: 0, c: 0}, e: {r: 0, c: ultimaColuna}}];
+    folha["!cols"] = [10.855, 19.426, 13, 65.285, 13, 13, 15, 15.711, 18.426, 15]
+      .slice(0, ultimaColuna + 1).map(width => ({width}));
+    for (let r = 0; r < linhas.length; r++) {
+      const cabecalho = cabecalhos.has(r);
+      const produto = produtos.get(r);
+      const cor = cabecalho ? "000000" : produto?.rosa ? "FF3399" : "FFFFFF";
+      for (let c = 0; c <= ultimaColuna; c++) {
+        const pos = XLSX.utils.encode_cell({r, c});
+        const celula = folha[pos] ||= {t: "s", v: ""};
+        celula.s = {
+          font: {...fonte, bold: r === 0, color: {rgb: cabecalho ? "FFFFFF" : "000000"}},
+          fill: {fgColor: {rgb: cor}},
+          border: borda,
+          alignment: {horizontal: c === 3 && !cabecalho ? "left" : "center"}
+        };
+        if (!cabecalho && (c === 7 || c === 8)) celula.z = "dd/mm/yyyy hh:mm";
+        if (c === 6 && produto?.item.observacao) {
+          celula.c = [{a: "Fábrica", t: produto.item.observacao}];
+        }
+      }
+    }
+    XLSX.utils.book_append_sheet(livro, folha, nome);
+  }
   return XLSX.write(livro, {bookType: "xlsx", type: "array"});
 }
 
 exportar.onclick = () => {
   invalidarExcel();
   try {
-    const arquivo = new Blob([gerarExcel()], {
+    const arquivo = new Blob([exportarDuasAbas(dadosDasAbas, true)], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     });
     urlExcel = URL.createObjectURL(arquivo);
