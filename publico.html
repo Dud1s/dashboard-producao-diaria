@@ -30,28 +30,68 @@
     th { background: #a91120; color: white; }
     td:nth-last-child(-n+2) { white-space: nowrap; }
     .virtual { background: #ffd5e8; }
+      [hidden] { display: none !important; }
+    .acoes, #acesso { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin: 8px 0; }
+    label { display: grid; gap: 4px; }
+    input, textarea { font: inherit; border: 1px solid #aa9da0; border-radius: 4px; padding: 6px; }
+    dialog { max-width: min(420px, 85vw); border: 1px solid #e7dddd; border-radius: 6px; }
+    dialog::backdrop { background: #0005; }
+    textarea { width: 95%; }
+    button:disabled { cursor: wait; opacity: .6; }
+    .secundario { color: #a91120; background: white; }
+    .nota-marcada { color: #604800; border-color: #a48428; background: #fff4c7; }
+    .produzido { border-color: #15703a; background: #e8f7ed; color: #14582f; }
+    #baixar { color: #a91120; font-weight: 650; padding: 7px 0; }
   </style>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" defer></script>
 </head>
 <body>
 <main>
   <h1>Programação de Produção</h1>
   <p>Consulta da programação salva na nuvem.</p>
-  <button id="atualizar" type="button">Atualizar programação</button>
+  <div class="acoes">
+    <button id="atualizar" type="button">Atualizar programação</button>
+    <button id="exportar" type="button" disabled>Exportar Excel</button>
+    <a id="baixar" download="programacao-fabrica.xlsx" hidden>Baixar planilha .xlsx</a>
+  </div>
+  <form id="acesso">
+    <label>E-mail <input type="email" name="email" autocomplete="username" required></label>
+    <label>Senha <input type="password" name="senha" autocomplete="current-password" required></label>
+    <button type="submit">Entrar para apontar</button>
+  </form>
+  <button id="sair" type="button" class="secundario" hidden>Sair do apontamento</button>
+  <p id="mensagem-acesso" role="status"></p>
   <p id="mensagem" role="status"></p>
   <div id="mapa"></div>
+  <dialog id="nota" aria-labelledby="titulo-nota">
+    <h2 id="titulo-nota">Observação</h2>
+    <form id="form-nota">
+      <label>Observação (até 240 caracteres)
+        <textarea id="texto-nota" maxlength="240" rows="3"></textarea>
+      </label>
+      <p id="erro-nota" role="alert"></p>
+      <div class="acoes">
+        <button id="salvar-nota" type="submit">Salvar observação</button>
+        <button id="fechar-nota" type="button" class="secundario">Fechar</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 
 <script>
+window.addEventListener("DOMContentLoaded", () => {
 "use strict";
 
-const url = "https://cpyhnzfoqygcfdbrfqfn.supabase.co/rest/v1/programacao_publica?select=filas";
+const projeto = "https://cpyhnzfoqygcfdbrfqfn.supabase.co";
+const url = projeto + "/rest/v1/programacao_fabrica?select=filas";
 const chavePublica = "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj";
 const DIA = 86400;
 const TURNOS = [[360, 600], [640, 840], [840, 1020], [1060, 1320]];
 const TRABALHO_SEMANAL = 6 * 880 * 60;
 const colunas = [
   "Máquina", "Posição", "OP", "Código", "Descrição", "Qtd.",
-  "Peças/h", "Status", "Início", "Fim"
+  "Peças/h", "Status", "Início", "Fim", "Produção", "Observação"
 ];
 
 const mapa = document.querySelector("#mapa");
@@ -181,19 +221,23 @@ function renderizar(filas) {
       valores.forEach(valor => {
         elemento("td", linha, valor === "" || valor == null ? "—" : String(valor));
       });
+      botoesDaFabrica(linha, item);
     });
   });
 }
 
 async function carregar() {
+  if (consultando || ocupados.size) return;
+  consultando = true;
   atualizar.disabled = true;
   mensagem.textContent = "Carregando programação…";
 
   try {
-    const resposta = await fetch(url, {
-      headers: {apikey: chavePublica},
-      cache: "no-store"
-    });
+    const opcoes = {headers: {apikey: chavePublica}, cache: "no-store"};
+    let resposta = await fetch(url, opcoes);
+    if (resposta.status === 404) {
+      resposta = await fetch(projeto + "/rest/v1/programacao_publica?select=filas", opcoes);
+    }
 
     if (!resposta.ok) throw new Error("A consulta pública ainda não está disponível.");
 
@@ -201,22 +245,247 @@ async function carregar() {
     const filas = dados[0]?.filas;
 
     if (!Array.isArray(filas)) {
+      filasAtuais = [];
+      exportar.disabled = true;
+      invalidarExcel();
       mapa.replaceChildren();
       mensagem.textContent = "Ainda não há programação publicada.";
       return;
     }
 
+    filasAtuais = filas;
+    exportar.disabled = !filas.some(fila => fila.itens.length);
+    invalidarExcel();
     renderizar(filas);
-    mensagem.textContent = "Programação carregada.";
+    mensagem.textContent = autorizado && filas.some(fila => fila.itens.some(item => !item.idProducao))
+      ? "Peça à responsável para salvar a fila no mapa de edição atualizado e liberar os apontamentos."
+      : "Programação carregada.";
   } catch (erro) {
     mensagem.textContent = erro.message;
   } finally {
+    consultando = false;
     atualizar.disabled = false;
   }
 }
 
+let filasAtuais = [];
+let autorizado = false;
+let consultando = false;
+const ocupados = new Set();
+const acesso = document.querySelector("#acesso");
+const mensagemAcesso = document.querySelector("#mensagem-acesso");
+const dialogo = document.querySelector("#nota");
+const textoNota = document.querySelector("#texto-nota");
+const salvarNota = document.querySelector("#salvar-nota");
+const baixar = document.querySelector("#baixar");
+const exportar = document.querySelector("#exportar");
+let urlExcel;
+let itemDaNota;
+let versaoSessao = 0;
+
+const cliente = window.supabase?.createClient(projeto, chavePublica, {
+  auth: {storageKey: "mapa-fabrica-auth"}
+});
+
+function podeEditar(item) {
+  return autorizado && Boolean(item.idProducao);
+}
+
+function invalidarExcel() {
+  baixar.hidden = true;
+  baixar.removeAttribute("href");
+  if (urlExcel) URL.revokeObjectURL(urlExcel);
+  urlExcel = undefined;
+}
+
+async function verificarAcesso(sessao) {
+  const atual = ++versaoSessao;
+  autorizado = false;
+  acesso.hidden = Boolean(sessao);
+  document.querySelector("#sair").hidden = !sessao;
+  if (!sessao) {
+    mensagemAcesso.textContent = "Entre para registrar produção e observações.";
+    renderizar(filasAtuais);
+    return;
+  }
+
+  const {data, error} = await cliente.rpc("fabrica_pode_atualizar");
+  if (atual !== versaoSessao) return;
+  autorizado = !error && data === true;
+  mensagemAcesso.textContent = autorizado ? "Acesso de apontamento ativo." :
+    "Esta conta tem acesso à consulta. Peça à responsável para liberar os apontamentos.";
+  renderizar(filasAtuais);
+}
+
+if (cliente) {
+  cliente.auth.onAuthStateChange((evento, sessao) => {
+    if (["INITIAL_SESSION", "SIGNED_IN", "SIGNED_OUT"].includes(evento)) {
+      setTimeout(() => verificarAcesso(sessao), 0);
+    }
+  });
+} else {
+  acesso.hidden = true;
+  mensagemAcesso.textContent = "O login está indisponível. A consulta continua disponível.";
+}
+
+acesso.onsubmit = async evento => {
+  evento.preventDefault();
+  const campos = new FormData(acesso);
+  const entrar = acesso.querySelector("button");
+  entrar.disabled = true;
+  try {
+    const {error} = await cliente.auth.signInWithPassword({
+      email: campos.get("email").trim(), password: campos.get("senha")
+    });
+    if (error) throw error;
+    acesso.reset();
+  } catch {
+    mensagemAcesso.textContent = "Não foi possível entrar. Confira o e-mail e a senha.";
+  } finally {
+    entrar.disabled = false;
+  }
+};
+
+document.querySelector("#sair").onclick = async () => {
+  const {error} = await cliente.auth.signOut();
+  if (error) mensagemAcesso.textContent = "Não foi possível encerrar a sessão. Tente novamente.";
+};
+
+async function atualizarItem(item, campos) {
+  if (!podeEditar(item) || ocupados.has(item.idProducao)) return false;
+  ocupados.add(item.idProducao);
+  try {
+    const {data, error} = await cliente.rpc("fabrica_atualizar", {p_produto: item.idProducao, ...campos});
+    if (error) throw error;
+    const atual = filasAtuais.flatMap(fila => fila.itens).find(produto => produto.idProducao === item.idProducao);
+    if (atual) Object.assign(atual, data);
+    invalidarExcel();
+    mensagem.textContent = "Apontamento salvo.";
+    return true;
+  } catch (erro) {
+    mensagem.textContent = "Não foi possível registrar o apontamento. " + erro.message;
+    if (dialogo.open) document.querySelector("#erro-nota").textContent = mensagem.textContent;
+    return false;
+  } finally {
+    ocupados.delete(item.idProducao);
+    renderizar(filasAtuais);
+  }
+}
+
+function abrirNota(item) {
+  itemDaNota = item;
+  document.querySelector("#titulo-nota").textContent = "Observação — " + item.descricao;
+  document.querySelector("#erro-nota").textContent = "";
+  textoNota.value = item.observacao || "";
+  textoNota.readOnly = !podeEditar(item);
+  salvarNota.hidden = textoNota.readOnly;
+  dialogo.showModal();
+}
+
+document.querySelector("#form-nota").onsubmit = async evento => {
+  evento.preventDefault();
+  if (!itemDaNota || !podeEditar(itemDaNota)) return;
+  salvarNota.disabled = true;
+  if (await atualizarItem(itemDaNota, {p_observacao: textoNota.value.trim()})) dialogo.close();
+  salvarNota.disabled = false;
+};
+
+document.querySelector("#fechar-nota").onclick = () => dialogo.close();
+
+function botoesDaFabrica(linha, item) {
+  const celula = elemento("td", linha);
+  const situacao = item.produzido ? "Produzido" : "Pendente";
+
+  if (podeEditar(item)) {
+    const status = elemento("button", celula, item.produzido ? "✓ Produzido" : "OK — Produzido");
+    status.type = "button";
+    status.className = item.produzido ? "produzido" : "secundario";
+    status.setAttribute("aria-pressed", String(Boolean(item.produzido)));
+    status.setAttribute("aria-label", (item.produzido ? "Desmarcar produzido" : "Marcar produzido") + " — " + item.descricao);
+    status.onclick = async () => {
+      status.disabled = true;
+      await atualizarItem(item, {p_produzido: !item.produzido});
+      status.disabled = false;
+    };
+  } else {
+    elemento("span", celula, situacao);
+  }
+
+  const notas = elemento("td", linha);
+  if (item.observacao || podeEditar(item)) {
+    const nota = elemento("button", notas, item.observacao ? "● Nota" : "+ Nota");
+    nota.type = "button";
+    nota.className = item.observacao ? "nota-marcada" : "secundario";
+    nota.setAttribute("aria-label", (item.observacao ? "Ver observação de " : "Adicionar observação de ") + item.descricao);
+    nota.onclick = () => abrirNota(item);
+  } else {
+    notas.textContent = "—";
+  }
+}
+
+function gerarExcel() {
+  const XLSX = window.XLSX;
+  if (!XLSX) throw new Error("A biblioteca de Excel não carregou. Recarregue a página.");
+  const dados = [colunas];
+  const notas = [];
+  const dataExcel = valor => Number.isFinite(valor) ? Math.round(valor) / DIA + 25569 : null;
+
+  filasAtuais.forEach((fila, m) => {
+    const agenda = programar(fila);
+    fila.itens.forEach((item, i) => {
+      notas.push({linha: dados.length, item});
+      dados.push([
+        "INJETORA " + (m + 1), i + 1, formatarOP(item.op), item.codigo,
+        item.descricao, item.qtd, item.taxa, statusProduto(item),
+        dataExcel(agenda[i].inicio), dataExcel(agenda[i].fim),
+        item.produzido ? "Produzido" : "Pendente", item.observacao ? "Ver nota" : ""
+      ]);
+    });
+  });
+
+  const folha = XLSX.utils.aoa_to_sheet(dados);
+  folha["!cols"] = [15, 8, 16, 14, 52, 12, 12, 13, 21, 21, 15, 16].map(wch => ({wch}));
+  folha["!autofilter"] = {ref: folha["!ref"]};
+  for (let c = 0; c < colunas.length; c++) {
+    folha[XLSX.utils.encode_cell({r: 0, c})].s = {
+      fill: {fgColor: {rgb: "A91120"}}, font: {bold: true, color: {rgb: "FFFFFF"}}
+    };
+  }
+
+  for (const {linha, item} of notas) {
+    const fundo = statusProduto(item) === "VIRTUAL" ? "FF3399" : "FFFFFF";
+    for (let c = 0; c < colunas.length; c++) {
+      const ref = XLSX.utils.encode_cell({r: linha, c});
+      const celula = folha[ref] ||= {t: "s", v: ""};
+      celula.s = {fill: {fgColor: {rgb: fundo}}};
+      if (c === 8 || c === 9) celula.z = "dd/mm/yyyy hh:mm";
+      if (c === 11 && item.observacao) celula.c = [{a: "Fábrica", t: item.observacao}];
+    }
+  }
+
+  const livro = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(livro, folha, "Programação");
+  return XLSX.write(livro, {bookType: "xlsx", type: "array"});
+}
+
+exportar.onclick = () => {
+  invalidarExcel();
+  try {
+    const arquivo = new Blob([gerarExcel()], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    });
+    urlExcel = URL.createObjectURL(arquivo);
+    baixar.href = urlExcel;
+    baixar.hidden = false;
+    baixar.focus();
+  } catch (erro) {
+    mensagem.textContent = erro.message;
+  }
+};
+
 atualizar.addEventListener("click", carregar);
 carregar();
+});
 </script>
 </body>
 </html>
