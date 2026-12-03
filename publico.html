@@ -52,6 +52,13 @@
     .abas-area { display: flex; gap: 8px; margin: 12px 0; }
     .abas-area a { padding: 6px 14px; border: 1px solid #a91120; border-radius: 4px; color: #a91120; text-decoration: none; }
     .abas-area a[aria-current="page"] { background: #a91120; color: white; }
+    .reuniao-com-notificacoes { position: relative; }
+    .reuniao-notificacoes {
+      position: absolute; top: -8px; right: -8px;
+      min-width: 19px; height: 19px; padding: 0 4px; box-sizing: border-box;
+      border-radius: 999px; background: #c41225; color: #fff; border: 1px solid white;
+      text-align: center; font: 700 11px/17px system-ui, sans-serif;
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" defer></script>
@@ -91,6 +98,120 @@
   </dialog>
 </main>
 
+<script>
+function criarNotificacoesReuniao(cliente, link) {
+  const badge = document.createElement("span");
+  badge.className = "reuniao-notificacoes";
+  badge.hidden = true;
+  badge.setAttribute("aria-hidden", "true");
+  link.classList.add("reuniao-com-notificacoes");
+  link.append(badge);
+
+  const chaveMudanca = "mapa-reuniao-mudanca";
+  let usuario;
+  let consulta = 0;
+  let timer;
+  let audio;
+  let ultimoAviso = 0;
+  let somPendente = 0;
+
+  function mostrar(total) {
+    badge.hidden = total === 0;
+    badge.textContent = total ? String(total) : "";
+    link.setAttribute("aria-label", total ? "Reunião, " + total +
+      (total === 1 ? " nota nova" : " notas novas") : "Reunião");
+  }
+
+  function avisar() {
+    if (!usuario || !somPendente || audio?.state !== "running") return;
+    const chaveSom = "mapa-reuniao-som-" + usuario;
+    try { ultimoAviso = Math.max(ultimoAviso, Number(localStorage.getItem(chaveSom)) || 0); } catch {}
+    if (somPendente <= ultimoAviso) return;
+    ultimoAviso = somPendente;
+    somPendente = 0;
+    try { localStorage.setItem(chaveSom, String(ultimoAviso)); } catch {}
+
+    // Dois tons curtos sem depender de um arquivo de áudio.
+    const agora = audio.currentTime;
+    for (const [i, frequencia] of [660, 880].entries()) {
+      const inicio = agora + i * .10;
+      const tom = audio.createOscillator();
+      const volume = audio.createGain();
+      tom.frequency.value = frequencia;
+      volume.gain.setValueAtTime(.001, inicio);
+      volume.gain.exponentialRampToValueAtTime(.12, inicio + .02);
+      volume.gain.exponentialRampToValueAtTime(.001, inicio + .12);
+      tom.connect(volume).connect(audio.destination);
+      tom.start(inicio);
+      tom.stop(inicio + .13);
+    }
+  }
+
+  function desbloquearSom() {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    try {
+      audio ||= new Audio();
+      audio.resume().then(avisar).catch(() => {});
+    } catch {}
+  }
+  document.addEventListener("pointerup", desbloquearSom, {passive: true});
+  document.addEventListener("keydown", desbloquearSom);
+
+  async function consultar() {
+    if (!usuario) return;
+    const atual = ++consulta;
+    try {
+      const {data, error} = await cliente.rpc("reuniao_notificacoes");
+      if (atual !== consulta || error || !data) return;
+      const total = Number(data.quantidade) || 0;
+      mostrar(total);
+      somPendente = total ? Date.parse(data.ultima) || 0 : 0;
+      avisar();
+    } catch {
+      // O próximo ciclo tenta de novo se a conexão cair.
+    }
+  }
+
+  function avisarOutrasAbas() {
+    try { localStorage.setItem(chaveMudanca, String(Date.now())); } catch {}
+  }
+
+  async function marcarLidas(ate) {
+    if (!usuario || !ate || document.visibilityState === "hidden") return;
+    const id = usuario;
+    consulta++;
+    try {
+      const {error} = await cliente.rpc("reuniao_marcar_lidas", {p_ate: ate});
+      if (usuario !== id || error) return;
+      avisarOutrasAbas();
+      await consultar();
+    } catch {}
+  }
+
+  function ativar(id) {
+    if (id === usuario) return;
+    consulta++;
+    clearInterval(timer);
+    usuario = id;
+    ultimoAviso = somPendente = 0;
+    mostrar(0);
+    if (!id) return;
+    consultar();
+    timer = setInterval(consultar, 12000);
+  }
+
+  window.addEventListener("focus", consultar);
+  window.addEventListener("storage", evento => {
+    if (evento.key === chaveMudanca) consultar();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") consultar();
+  });
+
+  return {ativar, marcarLidas, avisarOutrasAbas};
+}
+</script>
 <script>
 window.addEventListener("DOMContentLoaded", () => {
 "use strict";
@@ -321,6 +442,7 @@ let itemDaNota;
 let versaoSessao = 0;
 
 const cliente = window.supabase?.createClient(projeto, chavePublica);
+const notificacoes = criarNotificacoesReuniao(cliente, abaReuniao);
 
 function podeEditar(item) {
   return autorizado && Boolean(item.idProducao);
@@ -336,6 +458,7 @@ function invalidarExcel() {
 async function verificarAcesso(sessao) {
   const atual = ++versaoSessao;
   autorizado = false;
+  notificacoes.ativar(undefined);
   acesso.hidden = Boolean(sessao);
   abrirEdicao.hidden = true;
   abaReuniao.hidden = true;
@@ -350,6 +473,7 @@ async function verificarAcesso(sessao) {
   if (atual !== versaoSessao) return;
   autorizado = !error && (data === "admin" || data === "operacao");
   abaReuniao.hidden = !autorizado;
+  if (autorizado) notificacoes.ativar(sessao.user.id);
   abrirEdicao.hidden = error || data !== "admin";
   mensagemAcesso.textContent = autorizado ? "Acesso de apontamento ativo." :
     "Esta conta tem acesso à consulta. Peça à responsável para liberar os apontamentos.";
