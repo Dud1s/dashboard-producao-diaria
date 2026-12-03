@@ -50,6 +50,13 @@
     .acoes-nota { margin-bottom: 0; }
     #campos-edicao { display: grid; gap: 10px; }
     #erro-gerenciar { color: #a91120; }
+    .reuniao-com-notificacoes { position: relative; }
+    .reuniao-notificacoes {
+      position: absolute; top: -8px; right: -8px;
+      min-width: 19px; height: 19px; padding: 0 4px; box-sizing: border-box;
+      border-radius: 999px; background: #c41225; color: #fff; border: 1px solid white;
+      text-align: center; font: 700 11px/17px system-ui, sans-serif;
+    }
   </style>
 </head>
 <body>
@@ -61,7 +68,7 @@
     <nav aria-label="Áreas do mapa">
       <a id="injetoras" href="index.html?area=injetoras">Injetoras</a>
       <a id="sopro" href="index.html?area=sopro">Sopro</a>
-      <a href="reuniao.html" aria-current="page">Reunião</a>
+      <a href="reuniao.html" id="aba-reuniao" aria-current="page">Reunião</a>
     </nav>
     <section class="painel" aria-labelledby="titulo-publicar">
       <h2 id="titulo-publicar">Publicar nota</h2>
@@ -102,6 +109,120 @@
     </form>
   </dialog>
 </main>
+<script>
+function criarNotificacoesReuniao(cliente, link) {
+  const badge = document.createElement("span");
+  badge.className = "reuniao-notificacoes";
+  badge.hidden = true;
+  badge.setAttribute("aria-hidden", "true");
+  link.classList.add("reuniao-com-notificacoes");
+  link.append(badge);
+
+  const chaveMudanca = "mapa-reuniao-mudanca";
+  let usuario;
+  let consulta = 0;
+  let timer;
+  let audio;
+  let ultimoAviso = 0;
+  let somPendente = 0;
+
+  function mostrar(total) {
+    badge.hidden = total === 0;
+    badge.textContent = total ? String(total) : "";
+    link.setAttribute("aria-label", total ? "Reunião, " + total +
+      (total === 1 ? " nota nova" : " notas novas") : "Reunião");
+  }
+
+  function avisar() {
+    if (!usuario || !somPendente || audio?.state !== "running") return;
+    const chaveSom = "mapa-reuniao-som-" + usuario;
+    try { ultimoAviso = Math.max(ultimoAviso, Number(localStorage.getItem(chaveSom)) || 0); } catch {}
+    if (somPendente <= ultimoAviso) return;
+    ultimoAviso = somPendente;
+    somPendente = 0;
+    try { localStorage.setItem(chaveSom, String(ultimoAviso)); } catch {}
+
+    // Dois tons curtos sem depender de um arquivo de áudio.
+    const agora = audio.currentTime;
+    for (const [i, frequencia] of [660, 880].entries()) {
+      const inicio = agora + i * .10;
+      const tom = audio.createOscillator();
+      const volume = audio.createGain();
+      tom.frequency.value = frequencia;
+      volume.gain.setValueAtTime(.001, inicio);
+      volume.gain.exponentialRampToValueAtTime(.12, inicio + .02);
+      volume.gain.exponentialRampToValueAtTime(.001, inicio + .12);
+      tom.connect(volume).connect(audio.destination);
+      tom.start(inicio);
+      tom.stop(inicio + .13);
+    }
+  }
+
+  function desbloquearSom() {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    try {
+      audio ||= new Audio();
+      audio.resume().then(avisar).catch(() => {});
+    } catch {}
+  }
+  document.addEventListener("pointerup", desbloquearSom, {passive: true});
+  document.addEventListener("keydown", desbloquearSom);
+
+  async function consultar() {
+    if (!usuario) return;
+    const atual = ++consulta;
+    try {
+      const {data, error} = await cliente.rpc("reuniao_notificacoes");
+      if (atual !== consulta || error || !data) return;
+      const total = Number(data.quantidade) || 0;
+      mostrar(total);
+      somPendente = total ? Date.parse(data.ultima) || 0 : 0;
+      avisar();
+    } catch {
+      // O próximo ciclo tenta de novo se a conexão cair.
+    }
+  }
+
+  function avisarOutrasAbas() {
+    try { localStorage.setItem(chaveMudanca, String(Date.now())); } catch {}
+  }
+
+  async function marcarLidas(ate) {
+    if (!usuario || !ate || document.visibilityState === "hidden") return;
+    const id = usuario;
+    consulta++;
+    try {
+      const {error} = await cliente.rpc("reuniao_marcar_lidas", {p_ate: ate});
+      if (usuario !== id || error) return;
+      avisarOutrasAbas();
+      await consultar();
+    } catch {}
+  }
+
+  function ativar(id) {
+    if (id === usuario) return;
+    consulta++;
+    clearInterval(timer);
+    usuario = id;
+    ultimoAviso = somPendente = 0;
+    mostrar(0);
+    if (!id) return;
+    consultar();
+    timer = setInterval(consultar, 12000);
+  }
+
+  window.addEventListener("focus", consultar);
+  window.addEventListener("storage", evento => {
+    if (evento.key === chaveMudanca) consultar();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") consultar();
+  });
+
+  return {ativar, marcarLidas, avisarOutrasAbas};
+}
+</script>
 <script>
 window.addEventListener("DOMContentLoaded", () => {
   "use strict";
@@ -144,6 +265,11 @@ window.addEventListener("DOMContentLoaded", () => {
     "sb_publishable_oR5Osoj92IAsGdWE99YqfA_eogvjRyj"
   );
   const tabela = () => cliente.from("reuniao_notas");
+  const notificacoes = criarNotificacoesReuniao(cliente, $("#aba-reuniao"));
+  let ultimaNotaVisivel;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") notificacoes.marcarLidas(ultimaNotaVisivel);
+  });
 
   function controles() {
     botaoPublicar.disabled = !autorizado || gravando || lendo;
@@ -206,6 +332,10 @@ window.addEventListener("DOMContentLoaded", () => {
       if (versao !== versaoAcesso) return;
       const editaveis = new Set(resultado.data ?? []);
       data.forEach(nota => inserirNota(nota, false, editaveis.has(nota.id)));
+      if (reiniciar) {
+        ultimaNotaVisivel = data[0]?.publicado_em;
+        notificacoes.marcarLidas(ultimaNotaVisivel);
+      }
       carregadas = inicio + data.length;
       $("#mais").hidden = data.length < porPagina;
       mensagem.textContent = resultado.error
@@ -248,6 +378,7 @@ window.addEventListener("DOMContentLoaded", () => {
       if (versao !== versaoAcesso) return;
       if (error) throw error;
       inserirNota(data, true, true);
+      notificacoes.avisarOutrasAbas();
       carregadas++;
       conteudo.value = "";
       mensagem.textContent = "Nota publicada.";
@@ -349,6 +480,8 @@ window.addEventListener("DOMContentLoaded", () => {
     if (autorizado && id === usuario) return;
     const versao = ++versaoAcesso;
     usuario = id;
+    ultimaNotaVisivel = undefined;
+    notificacoes.ativar(undefined);
     autorizado = false;
     lendo = gravando = false;
     perfilAtual = undefined;
@@ -378,6 +511,7 @@ window.addEventListener("DOMContentLoaded", () => {
       }
 
       perfilAtual = perfil;
+      notificacoes.ativar(id);
       const pagina = perfil === "admin" ? "index.html" : "publico.html";
       $("#injetoras").href = pagina + "?area=injetoras";
       $("#sopro").href = pagina + "?area=sopro";
