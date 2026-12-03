@@ -62,6 +62,7 @@
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" defer></script>
+  <link rel="stylesheet" href="responsivo.css">
 </head>
 <body>
 <main>
@@ -342,16 +343,29 @@ function renderizar(filas) {
     }
 
     const quadro = elemento("div", secao);
-    quadro.className = "tabela";
+    quadro.className = "tabela tabela-publica";
+    quadro.tabIndex = 0;
+    quadro.setAttribute("role", "region");
+    quadro.setAttribute("aria-label", "Fila da " + nome);
     const tabela = elemento("table", quadro);
-    const cabecalho = tabela.createTHead().insertRow();
-    colunas.forEach(nome => { elemento("th", cabecalho, nome).scope = "col"; });
+    tabela.setAttribute("role", "table");
+    const topo = tabela.createTHead();
+    topo.setAttribute("role", "rowgroup");
+    const cabecalho = topo.insertRow();
+    cabecalho.setAttribute("role", "row");
+    colunas.forEach(nomeColuna => {
+      const titulo = elemento("th", cabecalho, nomeColuna);
+      titulo.scope = "col";
+      titulo.setAttribute("role", "columnheader");
+    });
 
     const corpo = tabela.createTBody();
+    corpo.setAttribute("role", "rowgroup");
     const agenda = programar(fila);
 
     fila.itens.forEach((item, i) => {
       const linha = corpo.insertRow();
+      linha.setAttribute("role", "row");
       const status = statusProduto(item);
       if (situacaoProduto(item) === "produzido") linha.className = "linha-produzida";
       else if (!ehSopro && status === "VIRTUAL") linha.className = "virtual";
@@ -366,6 +380,17 @@ function renderizar(filas) {
       });
       const producao = botoesDaFabrica(linha, item);
       if (ehSopro) linha.insertBefore(producao, linha.cells[7]);
+
+      colunas.forEach((nomeColuna, indice) => {
+        const celula = linha.cells[indice];
+        celula.setAttribute("role", "cell");
+        if (nomeColuna === "Descrição") celula.classList.add("celula-descricao");
+        const rotulo = document.createElement("span");
+        rotulo.className = "rotulo-celula";
+        rotulo.setAttribute("aria-hidden", "true");
+        rotulo.textContent = nomeColuna;
+        celula.prepend(rotulo);
+      });
     });
   });
 }

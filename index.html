@@ -117,6 +117,7 @@
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
+  <link rel="stylesheet" href="responsivo.css">
 </head>
 
 <body>
@@ -587,7 +588,12 @@ function renderizar() {
     });
     limpar.disabled = !fila.itens.length;
 
-    const tabela = elemento("table", elemento("div", secao, "", "tabela"));
+    elemento("p", secao, "Deslize a tabela para ver todas as colunas.", "dica-tabela");
+    const quadro = elemento("div", secao, "", "tabela");
+    quadro.tabIndex = 0;
+    quadro.setAttribute("role", "region");
+    quadro.setAttribute("aria-label", "Fila da " + maquinas[m]);
+    const tabela = elemento("table", quadro);
     const cabTabela = tabela.createTHead().insertRow();
     const corpo = tabela.createTBody();
     const resumo = elemento("p", secao);

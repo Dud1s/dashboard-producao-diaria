@@ -1,0 +1,177 @@
+/* Layout para telas menores do Mapa de Produção. */
+:focus-visible {
+  outline: 2px solid #a91120;
+  outline-offset: 2px;
+}
+
+.tabela {
+  max-inline-size: 100%;
+}
+
+.rotulo-celula,
+.dica-tabela {
+  display: none;
+}
+
+dialog {
+  box-sizing: border-box;
+  max-inline-size: calc(100% - 24px);
+  max-block-size: calc(100% - 24px);
+  overflow: auto;
+}
+
+@media (max-width: 1050px) {
+  main {
+    padding-inline: clamp(12px, 3vw, 24px);
+  }
+
+  .abas-area {
+    flex-wrap: wrap;
+  }
+
+  .dica-tabela {
+    display: block;
+    margin: 0 0 6px;
+    color: #62585a;
+    font-size: .875rem;
+  }
+}
+
+@media (max-width: 640px) {
+  main {
+    padding-block: 16px;
+  }
+
+  h1 {
+    font-size: clamp(1.4rem, 5.5vw, 1.75rem);
+    line-height: 1.2;
+  }
+
+  .painel {
+    padding: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .login-area {
+    margin-top: clamp(12px, 5vh, 36px);
+    padding: 16px;
+  }
+
+  .abas-area a, button, .botao, input:not([type="checkbox"]), select {
+    box-sizing: border-box;
+    min-block-size: 44px;
+  }
+
+  .abas-area a {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 10px;
+  }
+
+  input:not([type="checkbox"]), select, textarea {
+    font-size: 16px;
+  }
+
+  .acoes {
+    align-items: stretch;
+  }
+
+  .acoes button, .acoes .botao {
+    flex: 1 1 auto;
+  }
+
+  .acoes [role="status"] {
+    flex-basis: 100%;
+  }
+
+  .arquivo, #baixar.botao {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .campos, .cabecalho {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .campos .descricao, .cabecalho h2 {
+    grid-column: 1 / -1;
+  }
+
+  .cabecalho input, #filtro input[type="search"], #nota textarea {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .cabecalho label {
+    min-width: 0;
+  }
+
+  #publicar, #form-gerenciar, #campos-edicao {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #publicar input, #campos-edicao input {
+    width: 100%;
+  }
+
+  .tabela-publica {
+    overflow: visible;
+  }
+
+  .tabela-publica table, .tabela-publica tbody {
+    display: block;
+    min-width: 0;
+  }
+
+  .tabela-publica thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+
+  .tabela-publica tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 10px;
+    padding: 12px;
+    border: 1px solid #e7dddd;
+    border-radius: 5px;
+    font-size: .9375rem;
+  }
+
+  .tabela-publica tbody td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .tabela-publica .celula-descricao {
+    grid-column: 1 / -1;
+    font-weight: 600;
+  }
+
+  .tabela-publica tbody button, .tabela-publica tbody select {
+    max-width: 100%;
+  }
+
+  .rotulo-celula {
+    display: block;
+    margin-bottom: 3px;
+    color: #62585a;
+    font-size: .8125rem;
+    font-weight: 600;
+  }
+}
+
+@media (max-width: 360px) {
+  .cabecalho {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
