@@ -63,7 +63,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" defer></script>
   <link rel="stylesheet" href="responsivo.css">
-  <script src="otif.js"></script>
+  <script src="otif.js?v=prazos-ops"></script>
 </head>
 <body>
 <main>
@@ -72,7 +72,7 @@
     <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
     <a href="?area=sopro" id="aba-sopro">Sopro</a>
     <a href="reuniao.html" id="aba-reuniao" hidden>Reunião</a>
-    <a href="?visao=otif" id="aba-otif" hidden>OTIF</a>
+    <a href="?visao=otif" id="aba-otif" hidden>Prazos das OPs</a>
   </nav>
   <div id="programacao-area">
     <p>Consulta da programação salva na nuvem.</p>
@@ -89,7 +89,6 @@
   <p id="mensagem" role="status"></p>
   <div id="mapa"></div>
   <section id="previsao-otif" aria-labelledby="titulo-otif" hidden>
-    <button id="atualizar-otif" type="button">Atualizar OTIF</button>
     <div id="quadro-otif"></div>
   </section>
   <dialog id="nota" aria-labelledby="titulo-nota">
@@ -482,33 +481,33 @@ let versaoSessao = 0;
 const cliente = window.supabase?.createClient(projeto, chavePublica);
 const notificacoes = criarNotificacoesReuniao(cliente, abaReuniao);
 const painelOtif = document.querySelector("#previsao-otif");
-const atualizarOtif = document.querySelector("#atualizar-otif");
 const quadroOtif = modoOtif
-  ? previsaoOtif.iniciar(document.querySelector("#quadro-otif"), areaAtual, mostrarData)
+  ? prazosDasOps.iniciar(document.querySelector("#quadro-otif"), areaAtual, mostrarData)
   : null;
 
 async function carregarOtif() {
   if (!quadroOtif || !autorizado) return;
   const versao = versaoSessao;
-  atualizarOtif.disabled = true;
-  quadroOtif.limpar("Carregando a previsão…");
+  quadroOtif.botaoAtualizar.disabled = true;
+  quadroOtif.limpar("Carregando apontamentos…");
   try {
-    const {data, error} = await cliente.rpc("fabrica_previsao_otif");
+    const {data, error} = await cliente.rpc("fabrica_prazos_ops");
     if (versao !== versaoSessao) return;
-    if (error) throw error;
+    if (error || !Number.isFinite(data?.agora)) throw error ?? new Error("Resposta inválida.");
     const campoPrazos = ehSopro ? "prazos_sopro" : "prazos_injetoras";
     quadroOtif.apresentar(
-      previsaoOtif.agrupar(data?.[campoFilas] ?? [], programar, formatarOP),
-      previsaoOtif.lerPrazos(data?.[campoPrazos])
+      prazosDasOps.agrupar(data[campoFilas] ?? [], formatarOP, data.conclusoes),
+      prazosDasOps.lerPrazos(data[campoPrazos]),
+      data.agora
     );
   } catch {
-    if (versao === versaoSessao) quadroOtif.limpar("Não foi possível carregar o OTIF. Atualize ou peça à responsável para verificar a configuração no Supabase.");
+    if (versao === versaoSessao) quadroOtif.limpar("Não foi possível carregar os apontamentos. Peça à responsável para verificar a configuração no Supabase.");
   } finally {
-    if (versao === versaoSessao) atualizarOtif.disabled = false;
+    if (versao === versaoSessao) quadroOtif.botaoAtualizar.disabled = false;
   }
 }
 
-atualizarOtif.addEventListener("click", carregarOtif);
+quadroOtif?.botaoAtualizar.addEventListener("click", carregarOtif);
 
 function podeEditar(item) {
   return autorizado && Boolean(item.idProducao);
@@ -532,7 +531,7 @@ async function verificarAcesso(sessao) {
   document.querySelector("#sair").hidden = !sessao;
   if (!sessao) {
     mensagemAcesso.textContent = modoOtif
-      ? "Entre com sua conta de produção para consultar o OTIF."
+      ? "Entre com sua conta de produção para consultar os prazos das OPs."
       : "Entre para registrar produção e observações.";
     renderizar(filasAtuais);
     return;

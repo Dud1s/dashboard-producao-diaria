@@ -118,7 +118,7 @@
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <link rel="stylesheet" href="responsivo.css">
-  <script src="otif.js"></script>
+  <script src="otif.js?v=prazos-ops"></script>
 </head>
 
 <body>
@@ -144,7 +144,7 @@
     <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
     <a href="?area=sopro" id="aba-sopro">Sopro</a>
     <a href="reuniao.html" id="aba-reuniao">Reunião</a>
-    <a href="?visao=otif" id="aba-otif">OTIF</a>
+    <a href="?visao=otif" id="aba-otif">Prazos das OPs</a>
   </nav>
   <div id="programacao-area">
     <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
@@ -242,8 +242,9 @@ let filas = maquinas.map(() => ({inicio: "", itens: []}));
 let modelo = "";
 let prazosOP = new Map();
 const dadosLocais = () => ({filas, modelo, prazosOP: Object.fromEntries(prazosOP)});
+let resultadoOtif;
 const painelOtif = $("#previsao-otif");
-const quadroOtif = modoOtif ? previsaoOtif.iniciar(painelOtif, areaAtual, mostrarData, () => salvar()) : null;
+const quadroOtif = modoOtif ? prazosDasOps.iniciar(painelOtif, areaAtual, mostrarData, () => salvar()) : null;
 painelOtif.hidden = !modoOtif;
 let importacao;
 let urlDownload;
@@ -253,7 +254,7 @@ try {
   if (salvo?.filas?.length === maquinas.length) {
     filas = salvo.filas;
     modelo = salvo.modelo || "";
-    prazosOP = previsaoOtif.lerPrazos(salvo.prazosOP);
+    prazosOP = prazosDasOps.lerPrazos(salvo.prazosOP);
   }
 } catch {
   // A página também pode ser usada sem armazenamento local.
@@ -564,7 +565,13 @@ function adicionarTransferencia(acoes, origem, item) {
 
 function renderizar() {
   if (quadroOtif) {
-    quadroOtif.apresentar(previsaoOtif.agrupar(filas, programar, formatarOP), prazosOP);
+    if (resultadoOtif) {
+      quadroOtif.apresentar(
+        prazosDasOps.agrupar(filas, formatarOP, resultadoOtif.conclusoes, programar),
+        prazosOP,
+        resultadoOtif.agora
+      );
+    }
     return;
   }
   encerrarArraste();
@@ -1375,7 +1382,7 @@ function criarNotificacoesReuniao(cliente, link) {
     return dados ? {
       filas: dados.filas,
       modelo: dados.modelo || "",
-      prazosOP: Object.fromEntries(previsaoOtif.lerPrazos(dados.prazosOP))
+      prazosOP: Object.fromEntries(prazosDasOps.lerPrazos(dados.prazosOP))
     } : undefined;
   };
   let estadoRemoto;
@@ -1415,6 +1422,27 @@ function criarNotificacoesReuniao(cliente, link) {
     clearTimeout(temporizador);
     temporizador = setTimeout(salvarNaNuvem, 700);
   };
+
+  async function carregarApontamentos() {
+    if (!quadroOtif || !sessao || quadroOtif.botaoAtualizar.disabled) return;
+    const sessaoDaConsulta = sessao;
+    quadroOtif.botaoAtualizar.disabled = true;
+    resultadoOtif = undefined;
+    quadroOtif.limpar("Carregando apontamentos…");
+    try {
+      const {data, error} = await cliente.rpc("fabrica_prazos_ops");
+      if (sessao !== sessaoDaConsulta) return;
+      if (error || !Number.isFinite(data?.agora)) throw error ?? new Error("Resposta inválida.");
+      resultadoOtif = data;
+      renderizar();
+    } catch {
+      if (sessao === sessaoDaConsulta) quadroOtif.limpar("Não foi possível carregar os apontamentos. Confira se o SQL da atualização foi executado no Supabase.");
+    } finally {
+      if (sessao === sessaoDaConsulta) quadroOtif.botaoAtualizar.disabled = false;
+    }
+  }
+
+  quadroOtif?.botaoAtualizar.addEventListener("click", carregarApontamentos);
 
   async function carregarDaNuvem(aoEntrar = false) {
     if (!sessao || sincronizando) return;
@@ -1457,7 +1485,7 @@ function criarNotificacoesReuniao(cliente, link) {
 
       filas = JSON.parse(JSON.stringify(remoto.filas));
       modelo = remoto.modelo || "";
-      prazosOP = previsaoOtif.lerPrazos(remoto.prazosOP);
+      prazosOP = prazosDasOps.lerPrazos(remoto.prazosOP);
       filtros.forEach(filtro => filtro.clear());
       salvarNoNavegador();
       renderizar();
@@ -1552,6 +1580,11 @@ function criarNotificacoesReuniao(cliente, link) {
   function exibirEntrada(texto) {
     notificacoes.ativar(undefined);
     sessao = undefined;
+    resultadoOtif = undefined;
+    if (quadroOtif) {
+      quadroOtif.limpar();
+      quadroOtif.botaoAtualizar.disabled = false;
+    }
     revisao = undefined;
     estadoRemoto = undefined;
     automatico = false;
@@ -1590,6 +1623,7 @@ function criarNotificacoesReuniao(cliente, link) {
     atualizarControles();
     renderizar();
     await carregarDaNuvem(true);
+    await carregarApontamentos();
   }
 
   cliente.auth.onAuthStateChange((evento, novaSessao) => {
@@ -1622,9 +1656,10 @@ function criarNotificacoesReuniao(cliente, link) {
 
   botaoSalvar.onclick = salvarNaNuvem;
 
-  botaoCarregar.onclick = () => {
+  botaoCarregar.onclick = async () => {
     if (temDados() && !window.confirm("Substituir a fila deste navegador pela versão da nuvem?")) return;
-    carregarDaNuvem();
+    await carregarDaNuvem();
+    await carregarApontamentos();
   };
 
   botaoSair.onclick = async () => {

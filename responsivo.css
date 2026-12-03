@@ -176,7 +176,7 @@ dialog {
   }
 }
 
-/* Previsão de cumprimento das ordens de produção */
+/* Cumprimento de prazos das ordens de produção */
 #previsao-otif {
   margin-block: 20px;
 }
@@ -198,7 +198,7 @@ dialog {
 
 .lista-otif li {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -220,7 +220,8 @@ dialog {
   color: #14582f;
 }
 
-.lista-otif [data-situacao="atraso"] {
+.lista-otif [data-situacao="produzidaAtraso"],
+.lista-otif [data-situacao="emAtraso"] {
   color: #a91120;
 }
 
@@ -233,7 +234,7 @@ dialog {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .lista-otif li > div:first-child {
+  .lista-otif li > div:first-child, .lista-otif .situacao-otif {
     grid-column: 1 / -1;
   }
 }
