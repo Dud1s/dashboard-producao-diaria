@@ -118,6 +118,7 @@
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
   <link rel="stylesheet" href="responsivo.css">
+  <script src="otif.js"></script>
 </head>
 
 <body>
@@ -143,47 +144,51 @@
     <a href="?area=injetoras" id="aba-injetoras">Injetoras</a>
     <a href="?area=sopro" id="aba-sopro">Sopro</a>
     <a href="reuniao.html" id="aba-reuniao">Reunião</a>
+    <a href="?visao=otif" id="aba-otif">OTIF</a>
   </nav>
-  <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
-  <p id="regras-area">Pausas de 10:00 a 10:40 e de 17:00 a 17:40. Setup de 30 minutos por OP e acréscimo de 15% no tempo de produção.</p>
+  <div id="programacao-area">
+    <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
+    <p id="regras-area">Pausas de 10:00 a 10:40 e de 17:00 a 17:40. Setup de 30 minutos por OP e acréscimo de 15% no tempo de produção.</p>
 
-  <form id="cadastro" class="painel">
-    <h2>Adicionar produto</h2>
+    <form id="cadastro" class="painel">
+      <h2>Adicionar produto</h2>
 
-    <div class="campos">
-      <label>Máquina <select name="maquina" id="maquinas"></select></label>
-      <label>OP <input name="op" inputmode="numeric" placeholder="Ex.: 56958"></label>
-      <label>Código <input name="codigo" required></label>
-      <label class="descricao">Descrição <input name="descricao" required></label>
-      <label>Quantidade <input name="qtd" type="number" min="0" max="10000000" step="any" required></label>
-      <label>Peças/h <input name="taxa" type="number" min="0.01" step="any" required></label>
-      <label>Status <input name="status"></label>
+      <div class="campos">
+        <label>Máquina <select name="maquina" id="maquinas"></select></label>
+        <label>OP <input name="op" inputmode="numeric" placeholder="Ex.: 56958"></label>
+        <label>Código <input name="codigo" required></label>
+        <label class="descricao">Descrição <input name="descricao" required></label>
+        <label>Quantidade <input name="qtd" type="number" min="0" max="10000000" step="any" required></label>
+        <label>Peças/h <input name="taxa" type="number" min="0.01" step="any" required></label>
+        <label>Status <input name="status"></label>
+      </div>
+
+      <div class="acoes">
+        <button class="primario" type="submit">Adicionar produto</button>
+
+        <label class="botao primario arquivo" id="area-importar">Importar Excel
+          <input id="arquivo" type="file" accept=".xlsx">
+        </label>
+
+        <button class="primario" id="exportar" type="button">Exportar Excel</button>
+        <span id="mensagem" role="status"></span>
+      </div>
+    </form>
+
+    <div id="importacao" class="painel" hidden>
+      <strong id="contagem"></strong>
+      <p>Confirme para substituir as filas da aba aberta pelos produtos da planilha.</p>
+      <button class="primario" id="confirmar" type="button">Confirmar importação</button>
+      <button id="cancelar" type="button">Cancelar</button>
     </div>
 
-    <div class="acoes">
-      <button class="primario" type="submit">Adicionar produto</button>
-
-      <label class="botao primario arquivo" id="area-importar">Importar Excel
-        <input id="arquivo" type="file" accept=".xlsx">
-      </label>
-
-      <button class="primario" id="exportar" type="button">Exportar Excel</button>
-      <span id="mensagem" role="status"></span>
+    <div id="download" class="painel" hidden>
+      <a class="botao primario" id="baixar" download="MAPA DE PRODUÇÃO.xlsx">Baixar planilha .xlsx</a>
     </div>
-  </form>
 
-  <div id="importacao" class="painel" hidden>
-    <strong id="contagem"></strong>
-    <p>Confirme para substituir as filas da aba aberta pelos produtos da planilha.</p>
-    <button class="primario" id="confirmar" type="button">Confirmar importação</button>
-    <button id="cancelar" type="button">Cancelar</button>
+    <div id="mapa"></div>
   </div>
-
-  <div id="download" class="painel" hidden>
-    <a class="botao primario" id="baixar" download="MAPA DE PRODUÇÃO.xlsx">Baixar planilha .xlsx</a>
-  </div>
-
-  <div id="mapa"></div>
+  <section id="previsao-otif" aria-labelledby="titulo-otif" hidden></section>
   <div id="destinos-maquinas" class="destinos-maquinas" hidden>
     <strong>Solte na injetora de destino</strong>
   </div>
@@ -211,8 +216,12 @@ const $ = seletor => document.querySelector(seletor);
 const ehSopro = new URLSearchParams(location.search).get("area") === "sopro";
 const areaAtual = ehSopro ? "sopro" : "injetoras";
 const nomeArea = ehSopro ? "Sopro" : "Injetoras";
+const modoOtif = new URLSearchParams(location.search).get("visao") === "otif";
+const abaOtif = document.querySelector("#aba-otif");
+abaOtif.href = "?area=" + areaAtual + "&visao=otif";
+if (modoOtif) document.querySelector("#programacao-area").hidden = true;
 const nomeMaquina = i => (ehSopro ? "SOPRO " : "INJETORA ") + (i + 1);
-document.querySelector("#aba-" + areaAtual).setAttribute("aria-current", "page");
+document.querySelector(modoOtif ? "#aba-otif" : "#aba-" + areaAtual).setAttribute("aria-current", "page");
 document.title += " — " + nomeArea;
 const maquinas = Array.from({length: ehSopro ? 4 : 5}, (_, i) => nomeMaquina(i));
 if (ehSopro) {
@@ -231,6 +240,11 @@ const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
 let filas = maquinas.map(() => ({inicio: "", itens: []}));
 let modelo = "";
+let prazosOP = new Map();
+const dadosLocais = () => ({filas, modelo, prazosOP: Object.fromEntries(prazosOP)});
+const painelOtif = $("#previsao-otif");
+const quadroOtif = modoOtif ? previsaoOtif.iniciar(painelOtif, areaAtual, mostrarData, () => salvar()) : null;
+painelOtif.hidden = !modoOtif;
 let importacao;
 let urlDownload;
 
@@ -239,6 +253,7 @@ try {
   if (salvo?.filas?.length === maquinas.length) {
     filas = salvo.filas;
     modelo = salvo.modelo || "";
+    prazosOP = previsaoOtif.lerPrazos(salvo.prazosOP);
   }
 } catch {
   // A página também pode ser usada sem armazenamento local.
@@ -269,7 +284,7 @@ function invalidarDownload() {
 function salvar() {
   invalidarDownload();
   try {
-    localStorage.setItem(chave, JSON.stringify({filas, modelo}));
+    localStorage.setItem(chave, JSON.stringify(dadosLocais()));
   } catch {
     $("#mensagem").textContent =
       "O navegador não salvou as alterações localmente. Exporte antes de fechar.";
@@ -368,6 +383,7 @@ function programar(fila, sopro = ehSopro) {
     const op = formatarOP(item.op);
     const setup = op && op === opAnterior ? 0 : (sopro ? 3600 : 1800);
     const producao = item.qtd / item.taxa * 3600 * 1.15;
+    if (!Number.isFinite(producao) || producao < 0) return {};
     const fim = somarTrabalho(inicio, setup + producao, janelas, segundosSemana);
 
     cursor = fim;
@@ -547,6 +563,10 @@ function adicionarTransferencia(acoes, origem, item) {
 }
 
 function renderizar() {
+  if (quadroOtif) {
+    quadroOtif.apresentar(previsaoOtif.agrupar(filas, programar, formatarOP), prazosOP);
+    return;
+  }
   encerrarArraste();
   const mapa = $("#mapa");
   mapa.replaceChildren();
@@ -1313,7 +1333,7 @@ function criarNotificacoesReuniao(cliente, link) {
     </div>
     <p id="mensagem-nuvem" role="status"></p>
   `;
-  document.querySelector("#cadastro").before(painel);
+  document.querySelector(modoOtif ? "#previsao-otif" : "#cadastro").before(painel);
 
   const entrada = document.querySelector("#entrada");
   const editor = document.querySelector("#mapa-admin");
@@ -1321,6 +1341,7 @@ function criarNotificacoesReuniao(cliente, link) {
   const retornoLogin = entrada.querySelector("#retorno-login");
   const consulta = new URL("publico.html", location.href);
   if (ehSopro) consulta.searchParams.set("area", "sopro");
+  if (modoOtif) consulta.searchParams.set("visao", "otif");
   entrada.querySelector("#consulta-publica").href = consulta.href;
   const acoes = painel.querySelector("#acoes-nuvem");
   const mensagem = painel.querySelector("#mensagem-nuvem");
@@ -1349,8 +1370,14 @@ function criarNotificacoesReuniao(cliente, link) {
   let pendente = false;
   let temporizador;
 
-  const dadosLocais = () => ({filas, modelo});
-  const dadosDaArea = estado => ehSopro ? estado?.sopro : (estado ? {filas: estado.filas, modelo: estado.modelo || ""} : undefined);
+  const dadosDaArea = estado => {
+    const dados = ehSopro ? estado?.sopro : estado;
+    return dados ? {
+      filas: dados.filas,
+      modelo: dados.modelo || "",
+      prazosOP: Object.fromEntries(previsaoOtif.lerPrazos(dados.prazosOP))
+    } : undefined;
+  };
   let estadoRemoto;
   document.querySelectorAll(".abas-area a").forEach(link => {
     link.addEventListener("click", evento => {
@@ -1360,7 +1387,7 @@ function criarNotificacoesReuniao(cliente, link) {
       }
     });
   });
-  const temDados = () => Boolean(modelo) ||
+  const temDados = () => prazosOP.size > 0 || Boolean(modelo) ||
     filas.some(fila => fila.inicio || fila.itens.length);
 
   function comparar(estado) {
@@ -1430,6 +1457,7 @@ function criarNotificacoesReuniao(cliente, link) {
 
       filas = JSON.parse(JSON.stringify(remoto.filas));
       modelo = remoto.modelo || "";
+      prazosOP = previsaoOtif.lerPrazos(remoto.prazosOP);
       filtros.forEach(filtro => filtro.clear());
       salvarNoNavegador();
       renderizar();
