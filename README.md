@@ -1,2 +1,68 @@
-# dashboard-producao-diaria
-Dashboard de produção industrial (injetoras, sopros, rebarbação e montagem) com KPIs, gráficos por período/turno/máquina e atualização de dados via upload de planilha XLSX.
+# Mapa de Produção Diária
+
+Aplicação web para programar a produção de cinco injetoras e quatro máquinas de sopro, acompanhar os apontamentos da fábrica e compartilhar notas de reunião. A programação é salva no Supabase e pode ser consultada em outros dispositivos.
+
+## Acesso ao sistema
+
+| Página | O que você pode fazer |
+| --- | --- |
+| [Entrar no mapa](https://dud1s.github.io/dashboard-producao-diaria/) | O login direciona administradores para a edição da programação e operadores para a tela de apontamentos. |
+| [Consultar programação](https://dud1s.github.io/dashboard-producao-diaria/publico.html) | Consulte a programação publicada e baixe o Excel sem login. Entre com uma conta autorizada para registrar apontamentos. |
+| [Reunião](https://dud1s.github.io/dashboard-producao-diaria/reuniao.html) | Publique e consulte notas com uma conta de administrador ou de operação autorizada. |
+
+## Funcionalidades
+
+### Planejamento da produção
+
+- Cadastre produtos nas abas **Injetora** e **Sopro**. O número da OP é formatado automaticamente, como `OP-056958`.
+- Edite a OP, a quantidade, as peças por hora, o horário de início e a posição do produto na fila. O sistema recalcula a previsão de término conforme a programação.
+- Arraste um produto para outra máquina da mesma área ou escolha a máquina pelo menu.
+- Use os filtros por coluna e o botão **Limpar máquina** de cada fila.
+
+### Importação e exportação de Excel
+
+- Para importar um arquivo `.xlsx`, abra primeiro a área desejada. O sistema lê a aba correspondente da planilha e pede confirmação antes de substituir as filas daquela área.
+- A exportação gera um arquivo com as abas **INJETORA** e **SOPRO**. O Excel também pode ser baixado na página pública.
+- A marcação **Virtual** é exclusiva das injetoras. Na exportação, os produtos virtuais são destacados em rosa.
+
+### Apontamentos da fábrica
+
+- A equipe autorizada pode registrar **Pendente**, **Em produção**, **Produzido** ou **Adiado**, inclusive voltar para **Pendente** para corrigir um apontamento.
+- Cada produto pode receber uma observação que fica indicada na tabela e pode ser aberta com um clique.
+- Na consulta, as linhas marcadas como **Produzido** ficam em verde-claro.
+
+### Quadro de reunião
+
+- Cada nota exige o nome do autor. A data e a hora de publicação são registradas automaticamente e exibidas no horário de São Paulo.
+- O administrador pode editar ou excluir qualquer nota. Cada operador pode editar ou excluir as notas publicadas pela própria conta.
+- A aba **Reunião** exibe uma bolinha vermelha com a quantidade de notas novas de outras contas. O site verifica novas notas a cada 12 segundos e emite um aviso sonoro quando o navegador já recebeu uma interação com a página.
+
+## Regras de programação
+
+| Regra | Injetoras | Sopro |
+| --- | --- | --- |
+| Máquinas | 5 | 4 |
+| Dias de produção | Segunda a sábado | Segunda a sábado |
+| Turnos | 06:00–14:00 e 14:00–22:00 | 06:00–14:00 e 14:00–22:00 |
+| Pausas | 10:00–10:40 e 17:00–17:40 | Sem pausas |
+| Setup por OP | 30 minutos | 60 minutos |
+| Acréscimo no tempo de produção | 15% | 15% |
+
+O sistema divide a quantidade pelas peças por hora, acrescenta 15% ao tempo de produção e soma o setup. Linhas consecutivas da mesma OP compartilham o setup. Se a produção passar do horário de trabalho, o tempo restante é transferido para a próxima janela disponível. Aos domingos, as máquinas ficam fora da programação.
+
+## Estrutura do projeto
+
+| Arquivo | Função |
+| --- | --- |
+| [`index.html`](index.html) | Login, edição das filas e sincronização com o Supabase. |
+| [`publico.html`](publico.html) | Consulta pública, exportação de Excel e apontamentos da fábrica. |
+| [`reuniao.html`](reuniao.html) | Publicação, leitura, edição e exclusão de notas. |
+
+O projeto usa HTML, CSS e JavaScript. O GitHub Pages hospeda as páginas e o Supabase fornece autenticação, armazenamento e permissões de acesso.
+
+## Publicação e administração
+
+1. No GitHub, abra **Settings → Pages** e selecione **Deploy from a branch**, com a branch `main` e a pasta `/(root)`.
+2. Para publicar uma alteração, faça commit na `main` e acompanhe a publicação em **Actions**.
+3. Para cadastrar um operador, crie a conta em **Supabase → Authentication → Users** e libere o perfil operacional no banco. A criação da conta e a liberação do perfil são etapas separadas.
+4. Para publicar em outro projeto Supabase, configure as tabelas, funções e políticas de acesso do sistema. Depois, atualize a URL e a chave pública **Publishable** nos três arquivos HTML. Os scripts de configuração do banco são mantidos separadamente deste repositório.
