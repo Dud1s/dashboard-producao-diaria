@@ -29,9 +29,15 @@ const prazosDasOps = (() => {
           return;
         }
         const grupo = ops.get(op) ?? {
-          op, quantidade: 0, fim: -Infinity, temFim: true, produzida: true, temData: true, conclusao: -Infinity
+          op, quantidade: 0, produtos: new Set(),
+          fim: -Infinity, temFim: true, produzida: true, temData: true, conclusao: -Infinity
         };
         grupo.quantidade += Number(item.qtd) || 0;
+        const produto = [item.codigo, item.descricao]
+          .map(valor => String(valor ?? "").trim())
+          .filter(Boolean)
+          .join(" — ");
+        if (produto) grupo.produtos.add(produto);
 
         const fim = agenda[indice]?.fim;
         if (Number.isFinite(fim)) grupo.fim = Math.max(grupo.fim, fim);
@@ -120,6 +126,7 @@ const prazosDasOps = (() => {
         const linha = elemento(lista, "li", "");
         const ordem = elemento(linha, "div", "");
         elemento(ordem, "strong", grupo.op);
+        for (const produto of grupo.produtos) elemento(ordem, "div", produto);
         elemento(ordem, "small", numero.format(grupo.quantidade) + " peças programadas");
         const prazo = elemento(linha, "div", "");
         elemento(prazo, "small", "Prazo do mapa");
