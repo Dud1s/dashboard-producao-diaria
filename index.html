@@ -117,8 +117,8 @@
     }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
-  <link rel="stylesheet" href="responsivo.css">
-  <script src="otif.js?v=prazos-ops"></script>
+  <link rel="stylesheet" href="responsivo.css?v=horarios-producao">
+  <script src="otif.js?v=horarios-producao"></script>
 </head>
 
 <body>
@@ -567,7 +567,7 @@ function renderizar() {
   if (quadroOtif) {
     if (resultadoOtif) {
       quadroOtif.apresentar(
-        prazosDasOps.agrupar(filas, formatarOP, resultadoOtif.conclusoes, programar),
+        prazosDasOps.agrupar(filas, formatarOP, resultadoOtif.conclusoes, programar, resultadoOtif.inicios),
         prazosOP,
         resultadoOtif.agora
       );

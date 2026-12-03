@@ -62,8 +62,8 @@
   </style>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js" defer></script>
-  <link rel="stylesheet" href="responsivo.css">
-  <script src="otif.js?v=prazos-ops"></script>
+  <link rel="stylesheet" href="responsivo.css?v=horarios-producao">
+  <script src="otif.js?v=horarios-producao"></script>
 </head>
 <body>
 <main>
@@ -101,6 +101,20 @@
       <div class="acoes">
         <button id="salvar-nota" type="submit">Salvar observação</button>
         <button id="fechar-nota" type="button" class="secundario">Fechar</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="horario-apontamento" aria-labelledby="titulo-horario">
+    <h2 id="titulo-horario"></h2>
+    <p id="produto-horario"></p>
+    <form id="form-horario">
+      <label><span id="rotulo-horario"></span>
+        <input name="horario" type="datetime-local" required>
+      </label>
+      <p id="erro-horario" role="alert"></p>
+      <div class="acoes">
+        <button id="salvar-horario" type="submit">Salvar apontamento</button>
+        <button id="cancelar-horario" type="button" class="secundario">Cancelar</button>
       </div>
     </form>
   </dialog>
@@ -485,29 +499,49 @@ const quadroOtif = modoOtif
   ? prazosDasOps.iniciar(document.querySelector("#quadro-otif"), areaAtual, mostrarData)
   : null;
 
+let ultimaLeituraPrazos = "";
+let sessaoEmConsulta;
+
 async function carregarOtif() {
-  if (!quadroOtif || !autorizado) return;
+  if (!quadroOtif || !autorizado || sessaoEmConsulta === versaoSessao) return;
   const versao = versaoSessao;
+  sessaoEmConsulta = versao;
   quadroOtif.botaoAtualizar.disabled = true;
-  quadroOtif.limpar("Carregando apontamentos…");
+  if (!ultimaLeituraPrazos) quadroOtif.limpar("Carregando apontamentos…");
   try {
     const {data, error} = await cliente.rpc("fabrica_prazos_ops");
     if (versao !== versaoSessao) return;
     if (error || !Number.isFinite(data?.agora)) throw error ?? new Error("Resposta inválida.");
     const campoPrazos = ehSopro ? "prazos_sopro" : "prazos_injetoras";
-    quadroOtif.apresentar(
-      prazosDasOps.agrupar(data[campoFilas] ?? [], formatarOP, data.conclusoes),
-      prazosDasOps.lerPrazos(data[campoPrazos]),
-      data.agora
-    );
+    const filas = data[campoFilas] ?? [];
+    const prazos = data[campoPrazos];
+    const leitura = JSON.stringify([Math.floor(data.agora / 60), filas, prazos, data.conclusoes, data.inicios]);
+    if (leitura !== ultimaLeituraPrazos) {
+      quadroOtif.apresentar(
+        prazosDasOps.agrupar(filas, formatarOP, data.conclusoes, programar, data.inicios),
+        prazosDasOps.lerPrazos(prazos),
+        data.agora
+      );
+      ultimaLeituraPrazos = leitura;
+    }
   } catch {
-    if (versao === versaoSessao) quadroOtif.limpar("Não foi possível carregar os apontamentos. Peça à responsável para verificar a configuração no Supabase.");
+    if (versao === versaoSessao && !ultimaLeituraPrazos) {
+      quadroOtif.limpar("Não foi possível carregar os apontamentos. Peça à responsável para verificar a configuração no Supabase.");
+    }
   } finally {
+    if (sessaoEmConsulta === versao) sessaoEmConsulta = undefined;
     if (versao === versaoSessao) quadroOtif.botaoAtualizar.disabled = false;
   }
 }
 
-quadroOtif?.botaoAtualizar.addEventListener("click", carregarOtif);
+if (quadroOtif) {
+  quadroOtif.botaoAtualizar.addEventListener("click", carregarOtif);
+  const atualizarSeVisivel = () => {
+    if (!document.hidden) carregarOtif();
+  };
+  document.addEventListener("visibilitychange", atualizarSeVisivel);
+  setInterval(atualizarSeVisivel, 15000);
+}
 
 function podeEditar(item) {
   return autorizado && Boolean(item.idProducao);
@@ -527,7 +561,9 @@ async function verificarAcesso(sessao) {
   acesso.hidden = Boolean(sessao);
   abrirEdicao.hidden = true;
   abaReuniao.hidden = abaOtif.hidden = painelOtif.hidden = true;
+  ultimaLeituraPrazos = "";
   quadroOtif?.limpar();
+  if (dialogoHorario.open) dialogoHorario.close();
   document.querySelector("#sair").hidden = !sessao;
   if (!sessao) {
     mensagemAcesso.textContent = modoOtif
@@ -588,6 +624,41 @@ async function atualizarItem(item, campos) {
   }
 }
 
+const dialogoHorario = document.querySelector("#horario-apontamento");
+const formHorario = document.querySelector("#form-horario");
+const campoHorario = formHorario.elements.horario;
+const erroHorario = document.querySelector("#erro-horario");
+const salvarHorario = document.querySelector("#salvar-horario");
+const cancelarHorario = document.querySelector("#cancelar-horario");
+
+function pedirHorario(item, situacao) {
+  const fim = situacao === "produzido";
+  const etapa = fim ? "fim" : "início";
+  const versao = versaoSessao;
+  formHorario.reset();
+  erroHorario.textContent = "";
+  document.querySelector("#titulo-horario").textContent = fim ? "Finalizar produção" : "Iniciar produção";
+  document.querySelector("#produto-horario").textContent = [formatarOP(item.op), item.descricao].filter(Boolean).join(" — ");
+  document.querySelector("#rotulo-horario").textContent = "Data e hora do " + etapa;
+  formHorario.onsubmit = async evento => {
+    evento.preventDefault();
+    if (salvarHorario.disabled || !campoHorario.reportValidity()) return;
+    erroHorario.textContent = "";
+    salvarHorario.disabled = cancelarHorario.disabled = true;
+    const salvo = await atualizarItem(item, {p_situacao: situacao, p_horario: campoHorario.value});
+    salvarHorario.disabled = cancelarHorario.disabled = false;
+    if (versao !== versaoSessao || !dialogoHorario.open) return;
+    if (salvo) dialogoHorario.close();
+    else erroHorario.textContent = mensagem.textContent;
+  };
+  dialogoHorario.showModal();
+}
+
+cancelarHorario.onclick = () => dialogoHorario.close();
+dialogoHorario.addEventListener("cancel", evento => {
+  if (salvarHorario.disabled) evento.preventDefault();
+});
+
 function abrirNota(item) {
   itemDaNota = item;
   document.querySelector("#titulo-nota").textContent = "Observação — " + item.descricao;
@@ -640,6 +711,11 @@ function botoesDaFabrica(linha, item) {
     seletor.value = situacao;
     seletor.onchange = async () => {
       const escolha = seletor.value;
+      if (escolha === "produzido" || escolha === "em_producao") {
+        seletor.value = situacao;
+        pedirHorario(item, escolha);
+        return;
+      }
       seletor.disabled = true;
       if (!await atualizarItem(item, {p_situacao: escolha})) seletor.value = situacao;
       seletor.disabled = false;

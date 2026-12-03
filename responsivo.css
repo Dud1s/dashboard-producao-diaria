@@ -198,7 +198,7 @@ dialog {
 
 .lista-otif li {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
@@ -225,6 +225,18 @@ dialog {
   color: #a91120;
 }
 
+.lista-otif [data-situacao="riscoAtraso"] {
+  color: #684b0c;
+}
+
+.lista-otif button, .alterar-prazo-otif label {
+  margin-top: 6px;
+}
+
+.alterar-prazo-otif input {
+  width: 100%;
+}
+
 .op-sem-numero:empty {
   display: none;
 }
@@ -237,4 +249,17 @@ dialog {
   .lista-otif li > div:first-child, .lista-otif .situacao-otif {
     grid-column: 1 / -1;
   }
+}
+
+#horario-apontamento {
+  width: min(380px, calc(100% - 24px));
+}
+
+#horario-apontamento input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+#erro-horario:empty {
+  display: none;
 }
