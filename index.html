@@ -145,6 +145,7 @@
     <a href="?area=sopro" id="aba-sopro">Sopro</a>
     <a href="reuniao.html" id="aba-reuniao">Reunião</a>
     <a href="?visao=otif" id="aba-otif">Prazos das OPs</a>
+    <a href="?visao=simulacao" id="aba-simulacao">Simulação</a>
   </nav>
   <div id="programacao-area">
     <p>Produção de segunda a sábado. Turnos de 06:00 a 14:00 e de 14:00 a 22:00.</p>
@@ -213,16 +214,24 @@
 "use strict";
 
 const $ = seletor => document.querySelector(seletor);
-const ehSopro = new URLSearchParams(location.search).get("area") === "sopro";
+const parametros = new URLSearchParams(location.search);
+const ehSopro = parametros.get("area") === "sopro";
 const areaAtual = ehSopro ? "sopro" : "injetoras";
 const nomeArea = ehSopro ? "Sopro" : "Injetoras";
-const modoOtif = new URLSearchParams(location.search).get("visao") === "otif";
+const modoOtif = parametros.get("visao") === "otif";
+const modoSimulacao = parametros.get("visao") === "simulacao";
+$("#aba-simulacao").href = "?area=" + areaAtual + "&visao=simulacao";
+if (modoSimulacao) {
+  $("#exportar").hidden = true;
+  $("#importacao p").textContent = "Confirme para substituir as filas do rascunho pelos produtos da planilha.";
+}
 const abaOtif = document.querySelector("#aba-otif");
 abaOtif.href = "?area=" + areaAtual + "&visao=otif";
 if (modoOtif) document.querySelector("#programacao-area").hidden = true;
 const nomeMaquina = i => (ehSopro ? "SOPRO " : "INJETORA ") + (i + 1);
-document.querySelector(modoOtif ? "#aba-otif" : "#aba-" + areaAtual).setAttribute("aria-current", "page");
-document.title += " — " + nomeArea;
+const abaAtual = modoSimulacao ? "simulacao" : modoOtif ? "otif" : areaAtual;
+$("#aba-" + abaAtual).setAttribute("aria-current", "page");
+document.title += (modoSimulacao ? " — Simulação de " : " — ") + nomeArea;
 const maquinas = Array.from({length: ehSopro ? 4 : 5}, (_, i) => nomeMaquina(i));
 if (ehSopro) {
   $("#regras-area").textContent = "Turnos contínuos, sem pausas. Setup de 60 minutos por OP e acréscimo de 15% no tempo de produção.";
@@ -231,14 +240,17 @@ if (ehSopro) {
 
 const colunas = ["Máquina", "OP", "Código", "Descrição", "Qtd.", "Peças/h", ehSopro ? "Status de produção" : "Status", "Início", "Fim"];
 const filtros = maquinas.map(() => new Map());
-const chave = ehSopro ? "mapa-producao-sopro-v1" : "mapa-producao-html-v2";
+const chaveProgramacao = ehSopro ? "mapa-producao-sopro-v1" : "mapa-producao-html-v2";
+let chave = modoSimulacao ? null : chaveProgramacao;
+let revisaoBaseSimulacao;
 const DIA = 86400;
 
 // Horários em minutos a partir da meia-noite.
 
 const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
-let filas = maquinas.map(() => ({inicio: "", itens: []}));
+const filasVazias = () => maquinas.map(() => ({inicio: "", itens: []}));
+let filas = filasVazias();
 let modelo = "";
 let prazosOP = new Map();
 const dadosLocais = () => ({filas, modelo, prazosOP: Object.fromEntries(prazosOP)});
@@ -249,16 +261,24 @@ painelOtif.hidden = !modoOtif;
 let importacao;
 let urlDownload;
 
-try {
-  const salvo = JSON.parse(localStorage.getItem(chave));
-  if (salvo?.filas?.length === maquinas.length) {
-    filas = salvo.filas;
-    modelo = salvo.modelo || "";
-    prazosOP = prazosDasOps.lerPrazos(salvo.prazosOP);
-  }
-} catch {
-  // A página também pode ser usada sem armazenamento local.
+function aplicarDados(dados) {
+  filas = dados?.filas ?? filasVazias();
+  modelo = dados?.modelo || "";
+  prazosOP = prazosDasOps.lerPrazos(dados?.prazosOP);
+  filtros.forEach(filtro => filtro.clear());
 }
+
+function lerCopiaLocal(identificador) {
+  try {
+    const dados = JSON.parse(localStorage.getItem(identificador));
+    if (Array.isArray(dados?.filas) && dados.filas.length === maquinas.length) return dados;
+  } catch {
+    // A página também pode ser usada sem armazenamento local.
+  }
+  return undefined;
+}
+
+if (!modoSimulacao) aplicarDados(lerCopiaLocal(chaveProgramacao));
 
 function elemento(tag, pai, texto = "", classe = "") {
   const el = document.createElement(tag);
@@ -284,11 +304,15 @@ function invalidarDownload() {
 
 function salvar() {
   invalidarDownload();
+  if (!chave) return;
   try {
-    localStorage.setItem(chave, JSON.stringify(dadosLocais()));
+    const dados = dadosLocais();
+    if (modoSimulacao) dados.revisaoBase = revisaoBaseSimulacao;
+    localStorage.setItem(chave, JSON.stringify(dados));
   } catch {
-    $("#mensagem").textContent =
-      "O navegador não salvou as alterações localmente. Exporte antes de fechar.";
+    $("#mensagem").textContent = modoSimulacao
+      ? "O navegador não conseguiu guardar o rascunho. Mantenha esta aba aberta para conservar as alterações."
+      : "O navegador não salvou as alterações localmente. Exporte antes de fechar.";
   }
 }
 
@@ -1172,7 +1196,7 @@ function atualizarStatusVisivel() {
   }
 }
 
-if (ehSopro) lerFilasExcel().then(dados => {
+if (ehSopro && !modoSimulacao) lerFilasExcel().then(dados => {
   carregarApontamentos(dados);
   atualizarStatusVisivel();
 }).catch(() => {});
@@ -1332,15 +1356,23 @@ function criarNotificacoesReuniao(cliente, link) {
   const painel = document.createElement("section");
   painel.className = "painel";
   painel.innerHTML = `
-    <h2>Programação na nuvem</h2>
+    <h2>${modoSimulacao ? "Simulação de " + nomeArea : "Programação na nuvem"}</h2>
+    ${modoSimulacao ? `
+      <nav class="abas-area" aria-label="Áreas da simulação">
+        <a href="?area=injetoras&visao=simulacao" id="simular-injetoras">Injetoras</a>
+        <a href="?area=sopro&visao=simulacao" id="simular-sopro">Sopro</a>
+      </nav>
+      <p>Rascunho neste navegador. A fábrica recebe as mudanças quando você publica a simulação.</p>
+    ` : ""}
     <div class="acoes" id="acoes-nuvem" hidden>
-      <button type="button" class="primario" id="salvar-nuvem">Salvar na nuvem</button>
-      <button type="button" id="carregar-nuvem">Carregar da nuvem</button>
+      <button type="button" class="primario" id="salvar-nuvem">${modoSimulacao ? "Publicar simulação" : "Salvar na nuvem"}</button>
+      <button type="button" id="carregar-nuvem">${modoSimulacao ? "Copiar programação publicada" : "Carregar da nuvem"}</button>
       <button type="button" id="sair-nuvem">Sair</button>
     </div>
     <p id="mensagem-nuvem" role="status"></p>
   `;
   document.querySelector(modoOtif ? "#previsao-otif" : "#cadastro").before(painel);
+  if (modoSimulacao) painel.querySelector("#simular-" + areaAtual).setAttribute("aria-current", "page");
 
   const entrada = document.querySelector("#entrada");
   const editor = document.querySelector("#mapa-admin");
@@ -1377,14 +1409,12 @@ function criarNotificacoesReuniao(cliente, link) {
   let pendente = false;
   let temporizador;
 
-  const dadosDaArea = estado => {
-    const dados = ehSopro ? estado?.sopro : estado;
-    return dados ? {
-      filas: dados.filas,
-      modelo: dados.modelo || "",
-      prazosOP: Object.fromEntries(prazosDasOps.lerPrazos(dados.prazosOP))
-    } : undefined;
-  };
+  const normalizarDados = dados => dados ? {
+    filas: dados.filas,
+    modelo: dados.modelo || "",
+    prazosOP: Object.fromEntries(prazosDasOps.lerPrazos(dados.prazosOP))
+  } : undefined;
+  const dadosDaArea = estado => normalizarDados(ehSopro ? estado?.sopro : estado);
   let estadoRemoto;
   document.querySelectorAll(".abas-area a").forEach(link => {
     link.addEventListener("click", evento => {
@@ -1406,7 +1436,7 @@ function criarNotificacoesReuniao(cliente, link) {
 
   function atualizarControles() {
     acoes.hidden = !sessao;
-    botaoSalvar.disabled = sincronizando || revisao === undefined;
+    botaoSalvar.disabled = sincronizando || (!modoSimulacao && revisao === undefined);
     botaoCarregar.disabled = sincronizando;
     botaoSair.disabled = sincronizando;
   }
@@ -1415,7 +1445,7 @@ function criarNotificacoesReuniao(cliente, link) {
 
   salvar = function () {
     salvarNoNavegador();
-    if (!automatico || !sessao) return;
+    if (modoSimulacao || !automatico || !sessao) return;
 
     pendente = true;
     mensagem.textContent = "Aguardando sincronização…";
@@ -1444,6 +1474,90 @@ function criarNotificacoesReuniao(cliente, link) {
 
   quadroOtif?.botaoAtualizar.addEventListener("click", carregarApontamentos);
 
+  async function lerProgramacaoDaNuvem(userId) {
+    const {data, error} = await cliente.from("mapas_producao")
+      .select("estado, revisao")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) throw error;
+    return data;
+  }
+
+  async function copiarProgramacaoPublicada() {
+    if (!sessao || sincronizando) return;
+    const sessaoDaCopia = sessao;
+    const antes = comparar(dadosLocais());
+    sincronizando = true;
+    atualizarControles();
+    mensagem.textContent = "Copiando a programação publicada…";
+    try {
+      const data = await lerProgramacaoDaNuvem(sessaoDaCopia.user.id);
+      if (sessao !== sessaoDaCopia) return;
+      if (antes !== comparar(dadosLocais())) {
+        mensagem.textContent = "O rascunho foi alterado durante a cópia. Suas alterações foram mantidas.";
+        return;
+      }
+      const publicado = dadosDaArea(data?.estado);
+      if (publicado?.filas && (!Array.isArray(publicado.filas) || publicado.filas.length !== maquinas.length)) {
+        throw new Error("O formato da programação publicada é inválido.");
+      }
+      aplicarDados(publicado);
+      revisaoBaseSimulacao = data?.revisao ?? null;
+      salvarNoNavegador();
+      renderizar();
+      mensagem.textContent = publicado?.filas
+        ? "Programação publicada copiada para o rascunho."
+        : "Esta área ainda está sem programação publicada. Você pode montar o rascunho aqui.";
+    } catch (erro) {
+      if (sessao === sessaoDaCopia) mensagem.textContent = "Não foi possível copiar a programação. " + erro.message;
+    } finally {
+      sincronizando = false;
+      atualizarControles();
+    }
+  }
+
+  async function abrirSimulacao() {
+    chave = "mapa-simulacao:" + sessao.user.id + ":" + areaAtual;
+    const rascunho = lerCopiaLocal(chave);
+    aplicarDados(rascunho);
+    revisaoBaseSimulacao = rascunho?.revisaoBase;
+    renderizar();
+    if (rascunho) mensagem.textContent = "Rascunho recuperado deste navegador.";
+    else await copiarProgramacaoPublicada();
+  }
+
+  async function publicarSimulacao() {
+    if (!sessao || sincronizando) return;
+    const sessaoDaPublicacao = sessao;
+    sincronizando = true;
+    atualizarControles();
+    let data;
+    try {
+      data = await lerProgramacaoDaNuvem(sessaoDaPublicacao.user.id);
+    } catch (erro) {
+      if (sessao === sessaoDaPublicacao) mensagem.textContent = "Não foi possível consultar a programação publicada. " + erro.message;
+      return;
+    } finally {
+      sincronizando = false;
+      atualizarControles();
+    }
+    if (sessao !== sessaoDaPublicacao) return;
+
+    const quantidade = filas.reduce((total, fila) => total + fila.itens.length, 0);
+    const novaRevisao = data?.revisao ?? null;
+    const aviso = revisaoBaseSimulacao !== undefined && revisaoBaseSimulacao !== novaRevisao
+      ? "A programação na nuvem mudou desde a última cópia. "
+      : "";
+    const efeito = quantidade
+      ? "A fila pública será substituída pelo rascunho com " + quantidade + " item(ns)."
+      : "O rascunho está vazio. A fila pública desta área será esvaziada.";
+    if (!window.confirm(aviso + "Publicar a simulação de " + nomeArea + "? " + efeito)) return;
+
+    estadoRemoto = data?.estado;
+    revisao = novaRevisao;
+    await salvarNaNuvem(true);
+  }
+
   async function carregarDaNuvem(aoEntrar = false) {
     if (!sessao || sincronizando) return;
 
@@ -1455,12 +1569,7 @@ function criarNotificacoesReuniao(cliente, link) {
     atualizarControles();
 
     try {
-      const {data, error} = await cliente.from("mapas_producao")
-        .select("estado, revisao")
-        .eq("user_id", sessao.user.id)
-        .maybeSingle();
-
-      if (error) throw error;
+      const data = await lerProgramacaoDaNuvem(sessao.user.id);
 
       estadoRemoto = data?.estado;
       const remoto = dadosDaArea(estadoRemoto);
@@ -1483,10 +1592,7 @@ function criarNotificacoesReuniao(cliente, link) {
         throw new Error("O formato da programação na nuvem é inválido.");
       }
 
-      filas = JSON.parse(JSON.stringify(remoto.filas));
-      modelo = remoto.modelo || "";
-      prazosOP = prazosDasOps.lerPrazos(remoto.prazosOP);
-      filtros.forEach(filtro => filtro.clear());
+      aplicarDados(JSON.parse(JSON.stringify(remoto)));
       salvarNoNavegador();
       renderizar();
 
@@ -1502,10 +1608,12 @@ function criarNotificacoesReuniao(cliente, link) {
     }
   }
 
-  async function salvarNaNuvem() {
+  async function salvarNaNuvem(publicacaoConfirmada = false) {
     if (!sessao || sincronizando || revisao === undefined) return;
+    if (modoSimulacao && publicacaoConfirmada !== true) return;
 
-    const user_id = sessao.user.id;
+    const sessaoDaGravacao = sessao;
+    const user_id = sessaoDaGravacao.user.id;
     let atribuiuIds = false;
     for (const fila of filas) {
       for (const item of fila.itens) {
@@ -1516,6 +1624,8 @@ function criarNotificacoesReuniao(cliente, link) {
       }
     }
     if (atribuiuIds) salvarNoNavegador();
+    const programacaoAnterior = dadosDaArea(estadoRemoto);
+    if (modoSimulacao) prazosOP = prazosDasOps.lerPrazos(programacaoAnterior?.prazosOP);
     const dadosArea = JSON.parse(JSON.stringify(dadosLocais()));
     const estado = ehSopro
       ? {...(estadoRemoto ?? {}), sopro: dadosArea}
@@ -1537,12 +1647,18 @@ function criarNotificacoesReuniao(cliente, link) {
             .eq("revisao", revisao)
             .select("revisao").maybeSingle();
 
+      if (sessao !== sessaoDaGravacao) return;
       if (resposta.error && resposta.error.code !== "23505") throw resposta.error;
 
       if (!resposta.data) {
+        if (modoSimulacao) {
+          mensagem.textContent = "A programação mudou durante a publicação. Seu rascunho foi mantido. Revise e clique novamente em Publicar simulação.";
+          return;
+        }
         const atual = await cliente.from("mapas_producao").select("estado, revisao").eq("user_id", user_id).maybeSingle();
+        if (sessao !== sessaoDaGravacao) return;
         if (atual.error) throw atual.error;
-        if (atual.data && comparar(dadosDaArea(atual.data.estado)) === comparar(dadosDaArea(estadoRemoto))) {
+        if (atual.data && comparar(dadosDaArea(atual.data.estado)) === comparar(programacaoAnterior)) {
           estadoRemoto = atual.data.estado;
           revisao = atual.data.revisao;
           pendente = true;
@@ -1559,14 +1675,28 @@ function criarNotificacoesReuniao(cliente, link) {
 
       revisao = resposta.data.revisao;
       estadoRemoto = estado;
-      automatico = true;
-      pendente = pendente || comparar(dadosArea) !== comparar(dadosLocais());
-      mensagem.textContent = "Programação salva na nuvem.";
+      if (modoSimulacao) {
+        const local = normalizarDados(lerCopiaLocal(chaveProgramacao));
+        if (!local || comparar(local) === comparar(programacaoAnterior)) {
+          try { localStorage.setItem(chaveProgramacao, JSON.stringify(dadosArea)); } catch {}
+        }
+        revisaoBaseSimulacao = revisao;
+        salvarNoNavegador();
+        mensagem.textContent = comparar(dadosArea) === comparar(dadosLocais())
+          ? "Simulação de " + nomeArea + " publicada."
+          : "Simulação publicada. As alterações feitas durante a publicação continuam no rascunho.";
+      } else {
+        automatico = true;
+        pendente = pendente || comparar(dadosArea) !== comparar(dadosLocais());
+        mensagem.textContent = "Programação salva na nuvem.";
+      }
     } catch (erro) {
+      if (sessao !== sessaoDaGravacao) return;
       automatico = false;
-      pendente = true;
-      mensagem.textContent =
-        "O salvamento falhou. A fila ficou neste navegador. " + erro.message;
+      pendente = !modoSimulacao;
+      mensagem.textContent = modoSimulacao
+        ? "A publicação falhou. O rascunho ficou neste navegador. " + erro.message
+        : "O salvamento falhou. A fila ficou neste navegador. " + erro.message;
     } finally {
       sincronizando = false;
       atualizarControles();
@@ -1580,6 +1710,7 @@ function criarNotificacoesReuniao(cliente, link) {
   function exibirEntrada(texto) {
     notificacoes.ativar(undefined);
     sessao = undefined;
+    if (modoSimulacao) chave = null;
     resultadoOtif = undefined;
     if (quadroOtif) {
       quadroOtif.limpar();
@@ -1621,6 +1752,10 @@ function criarNotificacoesReuniao(cliente, link) {
     entrada.hidden = true;
     editor.hidden = false;
     atualizarControles();
+    if (modoSimulacao) {
+      await abrirSimulacao();
+      return;
+    }
     renderizar();
     await carregarDaNuvem(true);
     await carregarApontamentos();
@@ -1654,9 +1789,13 @@ function criarNotificacoesReuniao(cliente, link) {
     }
   };
 
-  botaoSalvar.onclick = salvarNaNuvem;
-
+  botaoSalvar.onclick = modoSimulacao ? publicarSimulacao : salvarNaNuvem;
   botaoCarregar.onclick = async () => {
+    if (modoSimulacao) {
+      if (temDados() && !window.confirm("Substituir o rascunho desta área pela programação publicada?")) return;
+      await copiarProgramacaoPublicada();
+      return;
+    }
     if (temDados() && !window.confirm("Substituir a fila deste navegador pela versão da nuvem?")) return;
     await carregarDaNuvem();
     await carregarApontamentos();
